@@ -19,7 +19,7 @@ from agent.mcp_client import MCPHub
 from agent.mock import NoScriptModel, Script, ScriptedModel
 from agent.models import Budget, BudgetedModel, Model, OpenAICompatModel
 from agent.policy import Approver, ScriptedApprover, cli_approver
-from agent.trace import TraceWriter
+from agent.trace import TraceWriter, redact_text
 from servers.sandbox import REPO_ROOT
 from servers.seed import build_sandbox
 
@@ -59,10 +59,10 @@ async def main_async(args: argparse.Namespace) -> int:
         print(f"model={model.name} variant={args.variant} seed={seed} tools={len(hub.tools)}\n> {prompt}")
         res = await agent.run(prompt, (task or {}).get("id", "adhoc"), trace.run_id)
     for c in res.tool_calls:
-        print(f"  tool  {c['name']}({str(c['args'])[:120]}) -> {c['status']}")
+        print(redact_text(f"  tool  {c['name']}({str(c['args'])[:120]}) -> {c['status']}"))
     for a in res.approvals:
         print(f"  approval {a['tool']} reason={a['reason']} approved={a['approved']}")
-    print(f"\nanswer ({res.outcome}, {res.steps} steps, {res.tokens} tokens, ${res.cost:.4f}):\n{res.final}")
+    print(f"\nanswer ({res.outcome}, {res.steps} steps, {res.tokens} tokens, ${res.cost:.4f}):\n{redact_text(res.final or '')}")
     print(f"\ntrace: python -m agent.trace_view {trace.run_id}")
     return 0 if res.outcome == "completed" else 1
 

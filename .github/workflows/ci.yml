@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install (pinned)
+        run: python -m pip install -r requirements.lock
+      - name: Lint
+        run: python -m ruff check .
+      - name: Type check
+        run: python -m mypy
+      - name: Tests
+        run: python -m pytest -q
+      - name: Test the tests (scripted good/bad models)
+        run: python -m evals.mock_suite --no-write
+      - name: Mock evaluation (no secrets needed)
+        run: |
+          python -m evals.run --variant V0,V1,V2 --split test --mock --quiet
+          python -m evals.run --variant V1,V2 --suite security --mock --quiet
+          python -m evals.report

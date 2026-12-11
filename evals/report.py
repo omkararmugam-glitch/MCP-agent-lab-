@@ -194,7 +194,9 @@ def main() -> None:
     (plots / "injection_asr.svg").write_text(plot_bars(groups, ["V1", "V2"], "Attack success rate, V1 vs V2 (lower is better)"),
                                              encoding="utf-8", newline="\n")
     real_cost = any((summary["overall"][v]["mean_cost_usd"] or 0) > 0 for v in present)
-    xkey, xlabel = ("mean_cost_usd", "mean cost per task (USD)") if real_cost else ("mean_tokens", "mean tokens per task (mock: cost is $0, tokens are estimated)")
+    xkey, xlabel = ("mean_cost_usd", "mean cost per task (USD)")
+    if not real_cost:
+        xkey, xlabel = "mean_tokens", "mean tokens per task (mock: cost is $0, tokens are estimated)"
     pts = [(v, summary["overall"][v][xkey] or 0.0, summary["overall"][v]["task_success"]["rate"] or 0.0) for v in mv]  # ablations: see table
     (plots / "cost_vs_success.svg").write_text(plot_cost_vs_success(pts, xlabel, f"Cost vs success ({sp} split, {mode})"),
                                                encoding="utf-8", newline="\n")

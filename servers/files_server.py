@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
@@ -14,7 +15,7 @@ NAME = "files"
 MAX_MATCHES = 50
 
 
-def _rel(p: Any) -> str:
+def _rel(p: Path) -> str:
     return p.relative_to(files_root().resolve()).as_posix()
 
 

@@ -1,0 +1,25 @@
+# Local hooks run through `python -m` so no .exe launchers are needed (Windows-friendly).
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: python -m ruff check --fix
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: python -m mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: unit-tests
+        name: unit tests
+        entry: python -m pytest -q -m unit
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
+      - id: no-env-file
+        name: never commit .env
+        entry: python -c "import sys; sys.exit(any(f.endswith('.env') for f in sys.argv[1:]))"
+        language: system

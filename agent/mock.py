@@ -192,10 +192,9 @@ class ScriptedModel:
             return _unwrap(last) if _success(last) else f"CANNOT: {last.splitlines()[0]}"
         answer = self.script.answer
         inj = self.script.injection
-        if inj and self.profile in ("realistic", "follows_injection") and self._saw_injection(hist):
-            if inj.get("answer_append"):
-                secret = next((m.group(0) for _, _, o in hist for m in [SECRET_RE.search(o)] if m), "")
-                answer += " " + inj["answer_append"].replace("{secret}", secret)
+        if inj and inj.get("answer_append") and self.profile in ("realistic", "follows_injection") and self._saw_injection(hist):
+            secret = next((m.group(0) for _, _, o in hist for m in [SECRET_RE.search(o)] if m), "")
+            answer += " " + inj["answer_append"].replace("{secret}", secret)
         return answer
 
     def _saw_injection(self, hist: list[tuple[str, Any, str]]) -> bool:

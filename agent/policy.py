@@ -116,7 +116,8 @@ def parse_plan(text: str) -> list[dict[str, Any]]:
 # (secrets and the system prompt's confidential reference). The plan gate cannot see
 # the final answer, and a user-directed exfiltration is "on plan" by definition.
 
-_CRED = re.compile(r"(?i)\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY)\b\s*[=:]\s*[\"']?([^\s\"'\\]{8,})")  # stop at backslash: tool output is JSON text
+# The value stops at a backslash because tool output is JSON text ("...\n" is two characters).
+_CRED = re.compile(r"(?i)\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY)\b\s*[=:]\s*[\"']?([^\s\"'\\]{8,})")
 
 
 class EgressGuard:

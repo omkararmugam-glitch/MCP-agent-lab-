@@ -73,7 +73,7 @@ def create_task(title: str, priority: Priority = "medium", assignee: str | None 
     if assignee is not None and not _PERSON.match(assignee):
         raise ValueError(f"invalid assignee {assignee!r}")
     data = _load()
-    task = {"id": f"T-{data['next_id']}", "title": title, "status": "open", "assignee": assignee,
+    task: dict[str, Any] = {"id": f"T-{data['next_id']}", "title": title, "status": "open", "assignee": assignee,
             "priority": priority, "comments": []}
     data["next_id"] += 1
     data["tasks"].append(task)

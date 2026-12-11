@@ -228,7 +228,8 @@ def build(mode: str, split: str, root: Path = RESULTS) -> tuple[dict[str, Any], 
         check_complete(files)
     present = {v: r for v, r in runs.items() if r}
     mock = mode == "mock"
-    s: dict[str, Any] = {"mode": mode, "split": split, "headers": {k: d["meta"] for k, d in files.items()},
+    s: dict[str, Any] = {"meta": {"mode": mode, "split": split, "kind": "summary of the result files in headers"},
+                         "mode": mode, "split": split, "headers": {k: d["meta"] for k, d in files.items()},
                          "overall": {}, "by_category": {}, "paired": {}, "security": {}, "failure_analysis": {},
                          "expectation_source": {}}
     for v, r in present.items():

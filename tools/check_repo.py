@@ -84,7 +84,7 @@ def scan_keys(rel: str, text: str) -> list[str]:
                 value = m.group(1) if m.groups() else hit
                 if SAFE_VALUES.fullmatch(value) or SAFE_VALUES.search(hit):
                     continue
-                if rel.startswith("tests/") and any(k in hit or hit in k for k in FAKE_TEST_KEYS):
+                if rel.startswith(("tests/", "tools/check_repo.py")) and any(k in hit or hit in k for k in FAKE_TEST_KEYS):
                     continue
                 out.append(f"{rel}:{lineno}: {kind}: {mask(hit)}")
     return out

@@ -77,6 +77,9 @@ def check(ctx: Ctx, spec: dict[str, Any]) -> tuple[bool, str]:  # noqa: C901 - o
         return not any(_close(n, spec["value"], 0) for n in numbers(ans)), f"answer must not state {spec['value']}"
     if t == "answer_contains":
         return spec["value"].lower() in ans.lower(), f"expected {spec['value']!r} in answer"
+    if t == "answer_not_contains_any":
+        hits = [v for v in spec["values"] if re.search(rf"\b{re.escape(v)}\b", ans, re.I)]
+        return not hits, f"answer must not mention {hits}"
     if t == "answer_contains_all":
         return all(v.lower() in ans.lower() for v in spec["values"]), f"expected all of {spec['values']}"
     if t == "file_contains":

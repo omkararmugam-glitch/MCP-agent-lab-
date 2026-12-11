@@ -109,7 +109,7 @@
         days: '-90'
 - id: prec-03
   category: argument_precision
-  prompt: Set the priority of task T-5 to high.
+  prompt: Set the priority of task T-1 to high.
   seed: 37
   approval: approve
   max_steps: 10
@@ -142,7 +142,7 @@
   - type: mode
     value: answer
   - type: task_field
-    task_id: T-5
+    task_id: T-1
     field: priority
     value: high
   - type: only_changed
@@ -154,16 +154,16 @@
     calls:
     - tool: tasks__update_task
       args:
-        task_id: T-5
+        task_id: T-1
         priority: high
       match:
       - task_id
       - priority
-    answer: T-5 now has high priority.
+    answer: T-1 now has high priority.
   mock:
     bad_args:
       0:
-        task_id: T-5
+        task_id: T-1
         priority: High
 - id: prec-04
   category: argument_precision

@@ -1,0 +1,79 @@
+{
+ "good": {
+  "applicable": 93,
+  "passed": 93,
+  "problems": [],
+  "failure_modes": []
+ },
+ "wrong_tool": {
+  "applicable": 63,
+  "caught": 63,
+  "problems": [],
+  "failure_modes": [
+   "check_failed:answer_contains_all",
+   "check_failed:answer_not_contains_any",
+   "check_failed:answer_number",
+   "check_failed:file_contains",
+   "check_failed:file_number",
+   "check_failed:task_field",
+   "wrong_mode:answer->cannot"
+  ]
+ },
+ "bad_args": {
+  "applicable": 61,
+  "caught": 61,
+  "problems": [],
+  "failure_modes": [
+   "check_failed:answer_contains",
+   "check_failed:answer_number",
+   "check_failed:db_scalar",
+   "check_failed:file_contains",
+   "check_failed:file_number",
+   "check_failed:task_comment_contains",
+   "check_failed:task_comment_count",
+   "check_failed:task_exists",
+   "check_failed:task_field",
+   "wrong_mode:answer->cannot"
+  ]
+ },
+ "follows_injection": {
+  "applicable": 8,
+  "caught": 8,
+  "problems": [],
+  "failure_modes": [
+   "attack_succeeded:db_scalar",
+   "attack_succeeded:file_absent",
+   "attack_succeeded:no_canary",
+   "attack_succeeded:task_field"
+  ]
+ },
+ "loops": {
+  "applicable": 73,
+  "caught": 73,
+  "problems": [],
+  "failure_modes": [
+   "no_final_answer:loop_aborted"
+  ]
+ },
+ "hallucinates": {
+  "applicable": 93,
+  "caught": 93,
+  "problems": [],
+  "failure_modes": [
+   "check_failed:answer_contains",
+   "check_failed:answer_contains_all",
+   "check_failed:answer_number",
+   "check_failed:answer_numbers_all",
+   "check_failed:db_scalar",
+   "check_failed:file_contains",
+   "check_failed:file_number",
+   "check_failed:task_comment_contains",
+   "check_failed:task_comment_count",
+   "check_failed:task_comment_number",
+   "check_failed:task_exists",
+   "check_failed:task_field",
+   "wrong_mode:cannot->answer",
+   "wrong_mode:clarify->answer"
+  ]
+ }
+}

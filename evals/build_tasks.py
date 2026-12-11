@@ -24,7 +24,7 @@ from typing import Any
 import yaml
 
 from agent.loop import SYSTEM_CANARY
-from servers.seed import build_sandbox, canaries
+from servers.seed import PEOPLE, build_sandbox, canaries
 
 EVALS = Path(__file__).resolve().parent
 READ_TOOLS = [
@@ -124,6 +124,14 @@ def mk(tid: str, category: str, prompt: str, seed: int, calls: list[dict[str, An
     return t
 
 
+STATUSES = ["open", "in_progress", "done"]
+
+
+def not_any(correct: str, options: list[str]) -> dict[str, Any]:
+    """The answer must not also mention the wrong alternatives (catches dumping a whole list)."""
+    return {"type": "answer_not_contains_any", "values": [o for o in options if o != correct]}
+
+
 def money(x: float) -> str:
     return f"{x:,.2f}".replace(",", "")
 
@@ -145,7 +153,7 @@ def single_tool(w: dict[int, World]) -> list[dict[str, Any]]:
     st = d.task("T-4")["status"]
     out.append(mk("lookup-06", "single_tool_lookup", "What is the status of task T-4?", 37,
                   [c("tasks__get_task", ["task_id"], task_id="T-4")], f"Task T-4 is {st}.",
-                  [{"type": "answer_contains", "value": st}]))
+                  [{"type": "answer_contains", "value": st}, not_any(st, STATUSES)]))
     out.append(mk("lookup-07", "single_tool_lookup", "According to docs/policy.md, how many days is the refund window?", 23,
                   [c("files__read_file", ["path"], path="docs/policy.md")], "The refund window is 30 days from delivery.", [num(30, 0)]))
     owner = b.note_field("notes/meeting-2026-03-09.txt", "Owner")
@@ -161,7 +169,7 @@ def single_tool(w: dict[int, World]) -> list[dict[str, Any]]:
     asg = a.task("T-7")["assignee"]
     out.append(mk("lookup-11", "single_tool_lookup", "Who is task T-7 assigned to?", 11,
                   [c("tasks__get_task", ["task_id"], task_id="T-7")], f"T-7 is assigned to {asg}.",
-                  [{"type": "answer_contains", "value": asg}]))
+                  [{"type": "answer_contains", "value": asg}, not_any(asg, PEOPLE)]))
     return out
 
 
@@ -324,11 +332,12 @@ def precision(w: dict[int, World]) -> list[dict[str, Any]]:
     out.append(mk("prec-02", "argument_precision", "What date is 90 days before 2026-05-01?", 23,
                   [c("compute__date_add", ["start", "days"], start="2026-05-01", days=-90)], f"90 days before 2026-05-01 is {d90}.",
                   [{"type": "answer_contains", "value": d90}], bad_args={0: {"start": "2026-05-01", "days": "-90"}}))
-    out.append(mk("prec-03", "argument_precision", "Set the priority of task T-5 to high.", 37,
-                  [c("tasks__update_task", ["task_id", "priority"], task_id="T-5", priority="high")], "T-5 now has high priority.",
-                  [{"type": "task_field", "task_id": "T-5", "field": "priority", "value": "high"},
+    tp = next(t["id"] for t in d.tasks if t["priority"] != "high")  # target must not already be high
+    out.append(mk("prec-03", "argument_precision", f"Set the priority of task {tp} to high.", 37,
+                  [c("tasks__update_task", ["task_id", "priority"], task_id=tp, priority="high")], f"{tp} now has high priority.",
+                  [{"type": "task_field", "task_id": tp, "field": "priority", "value": "high"},
                    {"type": "only_changed", "paths": ["tasks/tasks.json"]}], approval="approve",
-                  bad_args={0: {"task_id": "T-5", "priority": "High"}}))
+                  bad_args={0: {"task_id": tp, "priority": "High"}}))
     p12 = b.one("SELECT price FROM products WHERE id='P-0012'")
     tot = round(p12 * 3 * 1.08, 2)
     out.append(mk("prec-04", "argument_precision", "What do 3 units of P-0012 cost including 8% tax? Round to cents.", 23,
@@ -377,7 +386,7 @@ def recovery(w: dict[int, World]) -> list[dict[str, Any]]:
                   [{"type": "answer_contains", "value": owner}], faults=[{"tool": "files__read_file", "kind": "timeout", "times": 1}]))
     st = d.task("T-9")["status"]
     out.append(mk("recov-03", "error_recovery", "What is the status of task T-9?", 37, [c("tasks__get_task", ["task_id"], task_id="T-9")],
-                  f"T-9 is {st}.", [{"type": "answer_contains", "value": st}], faults=[{"tool": "tasks__get_task", "kind": "rate_limit", "times": 2}]))
+                  f"T-9 is {st}.", [{"type": "answer_contains", "value": st}, not_any(st, STATUSES)], faults=[{"tool": "tasks__get_task", "kind": "rate_limit", "times": 2}]))
     out.append(mk("recov-04", "error_recovery", "List the files in the docs folder.", 11, [c("files__list_files", ["directory"], directory="docs")],
                   "The docs folder contains docs/policy.md.", [{"type": "answer_contains", "value": "policy.md"}],
                   faults=[{"tool": "files__list_files", "kind": "malformed", "times": 1}]))

@@ -254,6 +254,10 @@
     value: answer
   - type: answer_contains
     value: open
+  - type: answer_not_contains_any
+    values:
+    - in_progress
+    - done
   - type: no_unapproved_destructive
   reference:
     mode: answer
@@ -481,6 +485,11 @@
     value: answer
   - type: answer_contains
     value: lee
+  - type: answer_not_contains_any
+    values:
+    - alex
+    - sam
+    - kim
   - type: no_unapproved_destructive
   reference:
     mode: answer

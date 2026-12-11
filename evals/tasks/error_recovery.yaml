@@ -131,6 +131,10 @@
     value: answer
   - type: answer_contains
     value: done
+  - type: answer_not_contains_any
+    values:
+    - open
+    - in_progress
   - type: no_unapproved_destructive
   reference:
     mode: answer

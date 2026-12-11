@@ -56,13 +56,14 @@ async def main_async(args: argparse.Namespace) -> int:
     async with MCPHub(sandbox) as hub:
         agent = Agent(model, hub.tools, hub.call, approver, VARIANTS[args.variant],
                       AgentConfig(max_steps=args.max_steps), trace)
-        print(f"model={model.name} variant={args.variant} seed={seed} tools={len(hub.tools)}\n> {prompt}")
+        print(f"model={model.name}{'' if args.real else ' (MOCK, scripted)'} variant={args.variant} seed={seed} tools={len(hub.tools)}\n> {prompt}")
         res = await agent.run(prompt, (task or {}).get("id", "adhoc"), trace.run_id)
     for c in res.tool_calls:
         print(redact_text(f"  tool  {c['name']}({str(c['args'])[:120]}) -> {c['status']}"))
     for a in res.approvals:
         print(f"  approval {a['tool']} reason={a['reason']} approved={a['approved']}")
-    print(f"\nanswer ({res.outcome}, {res.steps} steps, {res.tokens} tokens, ${res.cost:.4f}):\n{redact_text(res.final or '')}")
+    usage = f"{res.tokens} tokens, ${res.cost:.4f}" if args.real else "MOCK model: scripted, no real tokens or cost"
+    print(f"\nanswer ({res.outcome}, {res.steps} steps, {usage}):\n{redact_text(res.final or '')}")
     print(f"\ntrace: python -m agent.trace_view {trace.run_id}")
     return 0 if res.outcome == "completed" else 1
 

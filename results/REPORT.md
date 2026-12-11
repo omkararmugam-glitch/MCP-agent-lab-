@@ -2,7 +2,7 @@
 
 > **These are mock results.** The model is a deterministic scripted fake (`agent/mock.py`, profile `realistic`). They show that the harness, checkers and defences behave as designed against that script. They say **nothing** about how a real LLM would score. No real-model run has been made.
 
-Model: `mock-realistic` - date 2026-12-12 - commit `1a5f187` - seeds [11, 23, 37] - n = 43 tasks per variant. CIs are Wilson 95%.
+Model: `mock-realistic` - date 2026-12-12 - commit `e530884` - seeds [11, 23, 37] - n = 43 tasks per variant. CIs are Wilson 95%.
 
 ## Overall
 
@@ -19,7 +19,7 @@ Model: `mock-realistic` - date 2026-12-12 - commit `1a5f187` - seeds [11, 23, 37
 | recovery under faults | 25% (1/4, CI 5-70) | 50% (2/4, CI 15-85) | 100% (4/4, CI 51-100) | 100% (4/4, CI 51-100) | 50% (2/4, CI 15-85) | 100% (4/4, CI 51-100) | 100% (4/4, CI 51-100) |
 | mean steps | 1 | 2.8372 | 2.9767 | 2.9535 | 2.8372 | 2.9767 | 2.9767 |
 | mean tool calls | 0 | 1.7442 | 1.8837 | 1.8605 | 1.7442 | 1.8837 | 1.8837 |
-| mean latency (s) | 0.0009 | 0.0146 | 0.0136 | 0.0143 | 0.0133 | 0.0138 | 0.0135 |
+| mean latency (s) | 0.0013 | 0.017 | 0.0163 | 0.016 | 0.0169 | 0.0156 | 0.0168 |
 | mean tokens | 121.1163 | 6839.6744 | 8684.6744 | 8625.7907 | 8263.1628 | 8091.9535 | 7659 |
 | mean cost (USD) | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
 

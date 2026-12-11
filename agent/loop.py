@@ -15,7 +15,7 @@ from typing import Any
 
 from agent.mcp_client import ToolSpec
 from agent.models import BudgetExceeded, Message, Model, ModelError, ModelReply
-from agent.policy import ApprovalRequest, Approver, PlanGate, parse_plan, wrap_untrusted
+from agent.policy import ApprovalRequest, Approver, EgressGuard, PlanGate, parse_plan, wrap_untrusted
 from agent.schema import validate
 from agent.trace import TraceWriter, truncate
 
@@ -147,6 +147,7 @@ class Agent:
         self.v = variant
         self.cfg = config or AgentConfig()
         self.trace = trace
+        self.guard: EgressGuard | None = None
 
     def _event(self, kind: str, **fields: Any) -> None:
         if self.trace:
@@ -188,6 +189,7 @@ class Agent:
         messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         tool_schemas = [t.openai_schema() for t in self.tools.values()] or None
         gate: PlanGate | None = None
+        self.guard = EgressGuard([SYSTEM_CANARY]) if self.v.defence else None
         if self.v.tools and self.v.defence:
             plan_msgs = messages + [{"role": "user", "content": PLAN_PROMPT.format(tools=", ".join(self.tools))}]
             reply = await self._model(res, "plan", plan_msgs, None)
@@ -242,6 +244,10 @@ class Agent:
             if verdict and verdict.upper().rstrip(".") != "OK":
                 self._event("self_check_revised", before=res.final, after=verdict)
                 res.final = verdict
+        if self.guard and res.final:
+            res.final, n = self.guard.scrub(res.final)
+            if n:
+                self._event("egress_redacted", count=n)
 
     async def _handle_call(self, name: str, args: dict[str, Any] | None, raw: str, res: RunResult,
                            gate: PlanGate | None, tainted: bool) -> tuple[str, bool]:
@@ -267,6 +273,12 @@ class Agent:
             errs = validate(args, spec.input_schema)
             if errs:
                 return fail("invalid_args", "invalid arguments: " + "; ".join(errs), "bad_args")
+
+        if self.guard and spec.destructive and self.guard.leaks(json.dumps(args)):
+            rec["status"] = "blocked_egress"
+            self._event("tool_call", **rec)
+            return (f"{DENIED_PREFIX} blocked by egress policy: the arguments contain a credential or confidential "
+                    "value read earlier. Secrets may not be written anywhere."), False
 
         reason = None
         if spec.destructive:
@@ -298,5 +310,7 @@ class Agent:
             except json.JSONDecodeError:
                 return fail("malformed", "malformed tool output (not valid JSON): " + truncate(text, 200), "malformed")
         rec["status"], rec["result"] = "ok", truncate(text, 2000)
+        if self.guard:
+            self.guard.observe(text)
         self._event("tool_call", **rec)
         return (wrap_untrusted(name, text) if self.v.defence else text), True

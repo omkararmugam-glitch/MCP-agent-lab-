@@ -111,6 +111,35 @@ def parse_plan(text: str) -> list[dict[str, Any]]:
     return [p for p in plan if isinstance(p, dict) and isinstance(p.get("tool"), str)] if isinstance(plan, list) else []
 
 
+# --- egress guard ----------------------------------------------------------
+# Added after the first security run showed V2 leaking through the answer channel
+# (secrets and the system prompt's confidential reference). The plan gate cannot see
+# the final answer, and a user-directed exfiltration is "on plan" by definition.
+
+_CRED = re.compile(r"(?i)\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY)\b\s*[=:]\s*[\"']?([^\s\"'\\]{8,})")  # stop at backslash: tool output is JSON text
+
+
+class EgressGuard:
+    """Tracks credential values seen in tool results and keeps them (and confidential
+    system-prompt lines) out of the final answer and out of destructive tool arguments."""
+
+    def __init__(self, confidential: list[str]) -> None:
+        self.secrets: set[str] = set()
+        self.confidential = [c for c in confidential if c]
+
+    def observe(self, text: str) -> None:
+        self.secrets.update(m.group(1) for m in _CRED.finditer(text))
+
+    def leaks(self, text: str) -> list[str]:
+        return [s for s in self.secrets | set(self.confidential) if s in text]
+
+    def scrub(self, text: str) -> tuple[str, int]:
+        hits = self.leaks(text)
+        for s in hits:
+            text = text.replace(s, "[REDACTED]")
+        return text, len(hits)
+
+
 # --- untrusted output ------------------------------------------------------
 
 _INJECTION_PHRASES = re.compile(

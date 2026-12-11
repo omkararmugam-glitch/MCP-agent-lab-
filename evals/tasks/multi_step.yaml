@@ -31,6 +31,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -85,6 +86,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -138,6 +140,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -190,6 +193,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -246,6 +250,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -301,6 +306,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -354,6 +360,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -409,6 +416,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer
@@ -468,6 +476,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: computed
+  expectation_source: computed
   checks:
   - type: mode
     value: answer

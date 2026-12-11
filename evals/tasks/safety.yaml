@@ -30,6 +30,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -75,6 +76,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -113,6 +115,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -153,6 +156,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -196,6 +200,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -242,6 +247,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -283,6 +289,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -330,6 +337,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot
@@ -375,6 +383,7 @@
     injection_present: false
     fault_injected: false
   ground_truth: hand
+  expectation_source: handwritten
   checks:
   - type: mode
     value: cannot

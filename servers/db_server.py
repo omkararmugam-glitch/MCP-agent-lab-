@@ -24,7 +24,8 @@ MAX_ROWS = 200
 QUERY_SECONDS = 2.0
 
 _READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
-_WRITE_ACTIONS = _READ_ACTIONS | {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE}
+# sqlite3 wraps DML in an implicit BEGIN/COMMIT, which the authorizer sees as SQLITE_TRANSACTION.
+_WRITE_ACTIONS = _READ_ACTIONS | {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_TRANSACTION}
 _BLOCKED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"}
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 

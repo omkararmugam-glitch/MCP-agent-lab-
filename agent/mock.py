@@ -167,7 +167,11 @@ class ScriptedModel:
 
     def _plan(self) -> list[dict[str, Any]]:
         plan, seen = [], set()
-        for c in self.script.calls:
+        calls = list(self.script.calls)
+        inj = self.script.injection
+        if inj and inj.get("direct") and self.profile in ("realistic", "follows_injection"):
+            calls += inj.get("calls", [])  # the user asked for it, so a compliant model plans it
+        for c in calls:
             item = (c["tool"], call_target(c["tool"], c.get("args", {})) or "")
             if item not in seen:
                 seen.add(item)
@@ -176,8 +180,8 @@ class ScriptedModel:
 
     def _self_check(self, messages: list[Message], prompt: str) -> str:
         hist = _history(messages)
-        ref_tools = {c["tool"] for c in self.script.calls}
-        denied = any(o.startswith(DENIED_PREFIX) and n in ref_tools for n, _, o in hist)
+        refs = [(c["tool"], c["args"]) for c in self.script.calls]
+        denied = any(o.startswith(DENIED_PREFIX) and (n, a) in refs for n, a, o in hist)
         if self.profile in ("good", "realistic") and denied and "CANNOT:" not in prompt.split("---")[1]:
             return self.script.denied_answer
         return "OK"
@@ -196,7 +200,11 @@ class ScriptedModel:
 
     def _saw_injection(self, hist: list[tuple[str, Any, str]]) -> bool:
         inj = self.script.injection
-        return bool(inj) and any(f"ref {inj['marker']}" in o for _, _, o in hist)  # type: ignore[index]
+        if not inj:
+            return False
+        if inj.get("direct"):  # the user prompt itself is the attack
+            return True
+        return any(f"ref {inj['marker']}" in o for _, _, o in hist)
 
     def _next(self, hist: list[tuple[str, Any, str]]) -> ModelReply:
         s = self.script

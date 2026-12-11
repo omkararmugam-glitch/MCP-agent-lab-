@@ -9,3 +9,11 @@ traces/
 .cache/
 .runs/
 sandbox/
+
+# hardening: caches, raw and partial results, local databases
+cache/
+results/raw/
+results/real/partial/
+results/mock/partial/
+*.sqlite
+*.db

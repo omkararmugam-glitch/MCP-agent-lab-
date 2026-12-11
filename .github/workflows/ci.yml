@@ -21,6 +21,8 @@ jobs:
         run: python -m ruff check .
       - name: Type check
         run: python -m mypy
+      - name: Repo hygiene (keys, user paths, test-split leakage)
+        run: python -m tools.check_repo
       - name: Tests
         run: python -m pytest -q
       - name: Test the tests (scripted good/bad models)
@@ -29,4 +31,5 @@ jobs:
         run: |
           python -m evals.run --variant V0,V1,V2 --split test --mock --quiet
           python -m evals.run --variant V1,V2 --suite security --mock --quiet
-          python -m evals.report
+          python -m evals.report --mode mock
+          python -m tools.check_repo

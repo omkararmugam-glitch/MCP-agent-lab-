@@ -112,8 +112,8 @@ async def _servers_and_reset() -> list[tuple[str, Result]]:
         task = {"id": "preflight", "seed": 11, "poison": None}
         try:
             first = reset_sandbox(sb, task)
-            (sb / "public" / "preflight-dirty.txt").parent.mkdir(parents=True, exist_ok=True)
-            (sb / "public" / "preflight-dirty.txt").write_text("dirty", encoding="utf-8")
+            (sb / "files" / "public" / "preflight-dirty.txt").parent.mkdir(parents=True, exist_ok=True)
+            (sb / "files" / "public" / "preflight-dirty.txt").write_text("dirty", encoding="utf-8")
             again = reset_sandbox(sb, task)
             ok = first == again == snapshot(sb)
             out.append(("sandbox reset", ("PASS", f"sandbox rebuilt to seed 11 state ({len(again)} files)") if ok

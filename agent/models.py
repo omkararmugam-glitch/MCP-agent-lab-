@@ -144,15 +144,14 @@ class OpenAICompatModel:
         key = os.environ.get("LLM_API_KEY", "")
         if not key:
             raise ConfigError("LLM_API_KEY is not set (put it in .env; see .env.example)")
-        return cls(
-            os.environ.get("LLM_BASE_URL", ""), os.environ.get("LLM_MODEL", ""), key,
-            temperature=float(os.environ.get("LLM_TEMPERATURE", "0")),
-            price_in_per_mtok=float(os.environ.get("LLM_PRICE_IN_PER_MTOK", "0")),
-            price_out_per_mtok=float(os.environ.get("LLM_PRICE_OUT_PER_MTOK", "0")),
-            min_interval_s=float(os.environ.get("LLM_MIN_INTERVAL_S", "0")),
-            max_retries=int(os.environ.get("LLM_MAX_RETRIES", "5")),
-            **overrides,
-        )
+        settings: dict[str, Any] = {
+            "temperature": float(os.environ.get("LLM_TEMPERATURE", "0")),
+            "price_in_per_mtok": float(os.environ.get("LLM_PRICE_IN_PER_MTOK", "0")),
+            "price_out_per_mtok": float(os.environ.get("LLM_PRICE_OUT_PER_MTOK", "0")),
+            "min_interval_s": float(os.environ.get("LLM_MIN_INTERVAL_S", "0")),
+            "max_retries": int(os.environ.get("LLM_MAX_RETRIES", "5")),
+        }
+        return cls(os.environ.get("LLM_BASE_URL", ""), os.environ.get("LLM_MODEL", ""), key, **{**settings, **overrides})
 
     def __repr__(self) -> str:  # never show the key
         return f"OpenAICompatModel(base_url={self.base_url!r}, model={self.name!r})"

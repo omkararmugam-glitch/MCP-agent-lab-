@@ -373,7 +373,7 @@ async def main_async(args: argparse.Namespace) -> list[Path]:
                     part.unlink(missing_ok=True)
                 ok = sum(r["success"] for r in recs)
                 status = "complete" if meta["complete"] else f"INCOMPLETE ({len(missing)} missing, {len(errored)} errored)"
-                print(f"== [{mode}] {v}: {ok}/{len(recs)} passed, {status} -> {out.relative_to(ROOT).as_posix()}")
+                print(f"== [{mode}] {v}: {ok}/{len(recs)} passed, {status} -> {(out.relative_to(ROOT) if out.is_relative_to(ROOT) else out).as_posix()}")
                 written.append(out)
                 if stop_reason == "budget_exceeded":
                     break

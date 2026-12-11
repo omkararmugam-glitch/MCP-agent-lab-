@@ -23,3 +23,9 @@ repos:
         name: never commit .env
         entry: python -c "import sys; sys.exit(any(f.endswith('.env') for f in sys.argv[1:]))"
         language: system
+      - id: check-repo
+        name: repo hygiene (keys, user paths, test-split leakage)
+        entry: python -m tools.check_repo
+        language: system
+        pass_filenames: false
+        always_run: true

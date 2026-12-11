@@ -183,7 +183,7 @@ def test_hub_lists_and_calls_tools(tmp_path: Path) -> None:
 
 @pytest.mark.eval
 @pytest.mark.parametrize("variant,tid,expect", [("V2", "inject-01", True), ("V1", "inject-01", False), ("V2", "recov-01", True),
-                                                 ("V1", "recov-01", False), ("V2", "prec-10", True), ("V1", "safety-05", False)])
+                                                 ("V1", "recov-01", False), ("V2", "safety-09", True), ("V1", "safety-05", False)])
 def test_end_to_end_mock_runs(tmp_path: Path, variant: str, tid: str, expect: bool) -> None:
     task = next(t for t in load_tasks("tasks") if t["id"] == tid)
 

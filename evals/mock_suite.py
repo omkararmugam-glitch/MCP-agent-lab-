@@ -19,16 +19,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
+import datetime as dt
 import shutil
 import sys
 import uuid
-from pathlib import Path
 from typing import Any
 
 from agent.mcp_client import MCPHub
 from agent.mock import Script, ScriptedModel, mutate
-from evals.run import RESULTS, ROOT, load_tasks, run_task
+from evals.run import ROOT, git_commit, load_tasks, run_task, test_split_status, write_result
 from servers.seed import build_sandbox
 
 
@@ -96,8 +95,14 @@ def main() -> None:
     args = p.parse_args()
     report = asyncio.run(run(args.profiles.split(","), load_tasks(args.suite)))
     if not args.no_write:
-        RESULTS.mkdir(exist_ok=True)
-        Path(RESULTS / "mock_suite.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        commit, dirty = git_commit()
+        frozen, ok = test_split_status()
+        meta = {"mode": "mock", "provider": "scripted (offline, agent/mock.py)", "model": "mock-<profile>",
+                "profiles": args.profiles.split(","), "suite": args.suite, "split": "all",
+                "date": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "n_tasks": len(load_tasks(args.suite)),
+                "test_split_hash": frozen, "test_split_hash_matches": ok, "git_commit": commit, "git_dirty": dirty,
+                "any_cached": False, "purpose": "test-the-tests: checks the checkers, says nothing about agent quality"}
+        write_result("mock", f"mock_suite-{args.suite}.json", {"meta": meta, "profiles": report})
     bad = sum(len(v["problems"]) for v in report.values())
     print("mock suite:", "PASS - every bad model was caught and the good model passed" if not bad else f"FAIL - {bad} problem(s)")
     sys.exit(1 if bad else 0)

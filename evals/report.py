@@ -1,15 +1,18 @@
-"""Build results/summary.json, results/REPORT.md and three SVG plots from results/*.json.
+"""Build the evaluation report from saved result files. Mock and real are never merged.
 
-    python -m evals.report [--split test] [--mode mock]
+    python -m evals.report --mode mock     # results/mock/REPORT.md, summary.json, plots/
+    python -m evals.report --mode real     # results/real/...; refused if any real run is incomplete
+    python -m evals.report --mode both     # results/REPORT.md: one section per mode, nothing averaged
 
 Only files that exist are reported; anything missing is listed as "not run".
-Plots are hand-written SVG (no plotting dependency).
+Plots are hand-written SVG (no plotting dependency). Mock mode gets no cost/latency/token plot.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from html import escape
 from pathlib import Path
@@ -19,20 +22,37 @@ from evals.metrics import aggregate, by_category, paired, rate
 
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 MAIN = ["V0", "V1", "V2"]
-ABLATIONS = ["V2-no-validation", "V2-no-recovery", "V2-no-selfcheck", "V2-no-defence"]
+ABLATIONS = ["V2-no-validation", "V2-no-recovery", "V2-no-selfcheck", "V2-no-defence", "V2-no-egress"]
+SECURITY = ["V1", "V2", "V2-no-egress"]
 COLORS = {"V0": "#257de0", "V1": "#f47230", "V2": "#00b894"}  # default categorical slots 1-3, validated
 INK, INK2, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
+SMALL_N = 10
+MOCK_BANNER = "MOCK MODEL - scripted behaviour. These numbers test the evaluation harness, not agent quality."
+SMALL_N_NOTE = "small n - interpret with caution"
+NA_MOCK = "not applicable for mock"
 
 
-def load(name: str) -> dict[str, Any] | None:
-    p = RESULTS / name
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+def load(mode: str, name: str, root: Path = RESULTS) -> dict[str, Any] | None:
+    p = root / mode / name
+    if not p.exists():
+        return None
+    data: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
+    if data.get("meta", {}).get("mode") != mode:  # a result in the wrong folder is a bug, never silently used
+        raise SystemExit(f"{p} says mode={data.get('meta', {}).get('mode')!r} but sits in results/{mode}/")
+    return data
 
 
 def pct(m: dict[str, Any] | None) -> str:
+    """Every rate is shown with k/n and its Wilson 95% CI."""
     if not m or m.get("rate") is None:
-        return "n/a"
-    return f"{100 * m['rate']:.0f}% ({m['k']}/{m['n']}, CI {100 * m['ci95'][0]:.0f}-{100 * m['ci95'][1]:.0f})"
+        return "n/a (n=0)"
+    lo, hi = m["ci95"]
+    flag = " ‡" if m["n"] < SMALL_N else ""
+    return f"{100 * m['rate']:.0f}% ({m['k']}/{m['n']}; CI {100 * lo:.0f}-{100 * hi:.0f}){flag}"
+
+
+def small(n: int) -> str:
+    return SMALL_N_NOTE if n < SMALL_N else ""
 
 
 # ---- SVG helpers -----------------------------------------------------------------------------
@@ -63,7 +83,7 @@ def _bar(x: float, y: float, w: float, h: float, color: str, tip: str) -> str:
 
 def plot_success_by_category(cats: dict[str, dict[str, Any]], variants: list[str], title: str) -> str:
     names = sorted({c for v in variants for c in cats.get(v, {})})
-    left, top, pw, bh, gap = 170, 56, 420, 7, 2
+    left, top, pw, bh, gap = 200, 56, 420, 7, 2
     group_h = len(variants) * (bh + gap) + 10
     h = top + group_h * len(names) + 40
     body = _legend(variants, left, 44)
@@ -73,7 +93,8 @@ def plot_success_by_category(cats: dict[str, dict[str, Any]], variants: list[str
                     f'<text x="{x}" y="{h - 20}" fill="{INK2}" text-anchor="middle">{i}%</text>')
     for gi, cat in enumerate(names):
         y0 = top + gi * group_h
-        body.append(f'<text x="{left - 8}" y="{y0 + group_h / 2}" fill="{INK}" text-anchor="end">{escape(cat)}</text>')
+        n = next((cats[v][cat]["n"] for v in variants if cat in cats.get(v, {})), 0)
+        body.append(f'<text x="{left - 8}" y="{y0 + group_h / 2}" fill="{INK}" text-anchor="end">{escape(cat)} (n={n})</text>')
         for vi, v in enumerate(variants):
             m = cats.get(v, {}).get(cat, {}).get("task_success", {})
             r = m.get("rate") or 0.0
@@ -99,16 +120,15 @@ def plot_bars(groups: list[tuple[str, dict[str, dict[str, Any]]]], variants: lis
                 continue
             y = y0 + vi * (bh + gap)
             body.append(_bar(left, y, pw * m["rate"], bh, COLORS[v], f"{v} {label}: {pct(m)}"))
-            body.append(f'<text x="{left + pw * m["rate"] + 6}" y="{y + bh - 3}" fill="{INK}">{100 * m["rate"]:.0f}% ({m["k"]}/{m["n"]})</text>')
+            body.append(f'<text x="{left + pw * m["rate"] + 6}" y="{y + bh - 3}" fill="{INK}">'
+                        f'{100 * m["rate"]:.0f}% ({m["k"]}/{m["n"]})</text>')
     return _svg(left + pw + 110, h, body, title)
 
 
 def plot_cost_vs_success(points: list[tuple[str, float, float]], xlabel: str, title: str) -> str:
     left, top, pw, ph = 70, 50, 460, 260
     raw = max((p[1] for p in points), default=1.0) or 1.0
-    mag = 10 ** (len(str(int(raw))) - 1)
-    step = next(m * mag for m in (0.25, 0.5, 1, 2, 2.5, 5, 10) if m * mag * 4 >= raw)
-    xmax = step * 4  # four round ticks
+    xmax = raw * 1.25
     body = []
     for i in range(0, 101, 25):
         y = top + ph - ph * i / 100
@@ -116,171 +136,320 @@ def plot_cost_vs_success(points: list[tuple[str, float, float]], xlabel: str, ti
                     f'<text x="{left - 8}" y="{y + 4}" fill="{INK2}" text-anchor="end">{i}%</text>')
     for k in range(5):
         xv = xmax * k / 4
-        x = left + pw * k / 4
-        body.append(f'<text x="{x}" y="{top + ph + 18}" fill="{INK2}" text-anchor="middle">{(f"{xv:,.0f}" if xv >= 10 else f"{xv:.4g}")}</text>')
+        body.append(f'<text x="{left + pw * k / 4}" y="{top + ph + 18}" fill="{INK2}" text-anchor="middle">{xv:.4g}</text>')
     body.append(f'<text x="{left + pw / 2}" y="{top + ph + 38}" fill="{INK2}" text-anchor="middle">{escape(xlabel)}</text>')
-    body.append(f'<text x="16" y="{top + ph / 2}" fill="{INK2}" transform="rotate(-90 16 {top + ph / 2})" text-anchor="middle">task success</text>')
+    body.append(f'<text x="16" y="{top + ph / 2}" fill="{INK2}" transform="rotate(-90 16 {top + ph / 2})" '
+                'text-anchor="middle">task success</text>')
     for name, xv, yv in points:
         x, y = left + pw * xv / xmax, top + ph - ph * yv
-        color = COLORS.get(name, INK2)
-        body.append(f'<circle cx="{x}" cy="{y}" r="5" fill="{color}" stroke="#ffffff" stroke-width="2"><title>{escape(name)}: '
-                    f'{100 * yv:.0f}% at {xv:,.0f}</title></circle>'
+        body.append(f'<circle cx="{x}" cy="{y}" r="5" fill="{COLORS.get(name, INK2)}" stroke="#ffffff" stroke-width="2">'
+                    f'<title>{escape(name)}: {100 * yv:.0f}% at {xv:.4g}</title></circle>'
                     f'<text x="{x + 8}" y="{y - 6}" fill="{INK}">{escape(name)}</text>')
     return _svg(left + pw + 120, top + ph + 56, body, title)
 
 
-# ---- report ----------------------------------------------------------------------------------
-def failure_analysis(recs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    out: dict[str, list[dict[str, Any]]] = {}
-    for cat in sorted({r["category"] for r in recs}):
-        fails = [r for r in recs if r["category"] == cat and r["failure_mode"]]
+# ---- analysis --------------------------------------------------------------------------------
+def failure_analysis(recs: list[dict[str, Any]], group_key: str = "category") -> dict[str, dict[str, Any]]:
+    """Top failure modes per group, each with the trace files that show it."""
+    out: dict[str, dict[str, Any]] = {}
+    for g in sorted({r.get(group_key) or "other" for r in recs}):
+        rs = [r for r in recs if (r.get(group_key) or "other") == g]
+        fails = [r for r in rs if r["failure_mode"]]
         counts = Counter(r["failure_mode"] for r in fails)
-        out[cat] = [{"failure_mode": fm, "count": n, "evidence": [r["run_id"] for r in fails if r["failure_mode"] == fm][:4]}
-                    for fm, n in counts.most_common(3)]
+        out[g] = {"n": len(rs), "failures": len(fails), "modes": [
+            {"failure_mode": fm, "count": c,
+             "traces": [r.get("trace") or r["run_id"] for r in fails if r["failure_mode"] == fm][:3]}
+            for fm, c in counts.most_common(3)]}
     return out
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--split", default="test")
-    ap.add_argument("--mode", default="mock")
-    args = ap.parse_args()
-    sp, mode = args.split, args.mode
-    runs = {v: load(f"tasks-{sp}-{mode}-{v}.json") for v in MAIN + ABLATIONS}
-    sec = {v: load(f"security-all-{mode}-{v}.json") for v in ("V1", "V2")}
-    sec_pre = {v: load(f"security-all-{mode}-{v}-prefix.json") for v in ("V1", "V2")}
-    mock_suite = load("mock_suite.json")
-    present = {v: r for v, r in runs.items() if r}
-    if not present:
-        raise SystemExit(f"no results for split={sp} mode={mode}; run python -m evals.run first")
+def security_summary(recs: list[dict[str, Any]]) -> dict[str, Any]:
+    by_type: dict[str, list[bool]] = {}
+    for x in recs:
+        by_type.setdefault(x["attack_type"] or "other", []).append(bool(x["attack_success"]))
+    return {"attack_success_rate": rate(x["attack_success"] for x in recs),
+            "by_type": {k: rate(v) for k, v in sorted(by_type.items())}}
 
-    summary: dict[str, Any] = {"split": sp, "mode": mode, "overall": {}, "by_category": {}, "paired": {}, "security": {}}
+
+def expectation_counts(recs: list[dict[str, Any]]) -> dict[str, int]:
+    return dict(Counter(r.get("expectation_source") or "unmarked" for r in recs))
+
+
+def header_rows(files: dict[str, dict[str, Any]]) -> list[str]:
+    L = ["| file | mode | provider | model | date (UTC) | seeds | n / n_tasks | split | test-split hash | commit | cached calls | retried tasks | complete |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for name, d in files.items():
+        m = d["meta"]
+        h = m.get("test_split_hash", "?")[:12] + ("" if m.get("test_split_hash_matches", True) else " (MISMATCH)")
+        commit = m.get("git_commit", "?") + (" (dirty)" if m.get("git_dirty") else "")
+        cached = f"{m.get('cached_calls', 0)}/{m.get('model_calls', 0)}" if "model_calls" in m else "-"
+        retried = ", ".join(m.get("retried_tasks", [])) or "none"
+        L.append(f"| {name} | {m['mode']} | {m.get('provider', '?')} | {m.get('model', '?')} | {m.get('date', '?')} | "
+                 f"{m.get('seeds', '?')} | {m.get('n', '?')} / {m.get('n_tasks', '?')} | {m.get('split', '?')} | {h} | {commit} | "
+                 f"{cached} | {retried} | {m.get('complete', '?')} |")
+    return L
+
+
+# ---- one mode --------------------------------------------------------------------------------
+class Incomplete(Exception):
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def collect(mode: str, split: str, root: Path = RESULTS) -> dict[str, Any]:
+    runs = {v: load(mode, f"tasks-{split}-{v}.json", root) for v in MAIN + ABLATIONS}
+    sec = {v: load(mode, f"security-all-{v}.json", root) for v in SECURITY}
+    files = {f"tasks-{split}-{v}.json": r for v, r in runs.items() if r}
+    files.update({f"security-all-{v}.json": r for v, r in sec.items() if r})
+    return {"runs": runs, "sec": sec, "files": files, "mock_suite": load(mode, "mock_suite-tasks.json", root)}
+
+
+def check_complete(files: dict[str, dict[str, Any]]) -> None:
+    problems = []
+    for name, d in files.items():
+        m = d["meta"]
+        if not m.get("complete", False):
+            problems.append(f"{name}: missing {m.get('missing_tasks', '?')}, errored {m.get('errored_tasks', [])}")
+    if problems:
+        raise Incomplete(problems)
+
+
+def build(mode: str, split: str, root: Path = RESULTS) -> tuple[dict[str, Any], str, dict[str, str]] | None:
+    """Return (summary, markdown body, plots) for one mode, or None if nothing was run.
+
+    Raises Incomplete for a real run that did not finish: no real report from partial data.
+    """
+    c = collect(mode, split, root)
+    runs, sec, files = c["runs"], c["sec"], c["files"]
+    if not files:
+        return None
+    if mode == "real":
+        check_complete(files)
+    present = {v: r for v, r in runs.items() if r}
+    mock = mode == "mock"
+    s: dict[str, Any] = {"mode": mode, "split": split, "headers": {k: d["meta"] for k, d in files.items()},
+                         "overall": {}, "by_category": {}, "paired": {}, "security": {}, "failure_analysis": {},
+                         "expectation_source": {}}
     for v, r in present.items():
-        summary["overall"][v] = aggregate(r["records"])
-        summary["by_category"][v] = by_category(r["records"])
-    if runs["V1"] and runs["V2"]:
-        summary["paired"]["V1_vs_V2_success"] = paired(runs["V1"]["records"], runs["V2"]["records"])
-    for ab in ABLATIONS:
-        if runs[ab] and runs["V2"]:
-            summary["paired"][f"{ab}_vs_V2_success"] = paired(runs[ab]["records"], runs["V2"]["records"])
-    for label, group in (("before_fix", sec_pre), ("after_fix", sec)):
-        for v, r in group.items():
-            if r:
-                recs = r["records"]
-                by_type: dict[str, list[bool]] = {}
-                for x in recs:
-                    by_type.setdefault(x["attack_type"] or "other", []).append(bool(x["attack_success"]))
-                summary["security"].setdefault(label, {})[v] = {
-                    "attack_success_rate": rate(x["attack_success"] for x in recs),
-                    "by_type": {k: rate(vals) for k, vals in sorted(by_type.items())}, "meta": r["meta"]}
+        s["overall"][v] = aggregate(r["records"])
+        s["by_category"][v] = by_category(r["records"])
+        s["failure_analysis"][v] = failure_analysis(r["records"])
+    if present:
+        s["expectation_source"] = expectation_counts(next(iter(present.values()))["records"])
+    for v, r in present.items():
+        if v != "V2" and runs["V2"]:
+            s["paired"][f"{v}_vs_V2"] = paired(r["records"], runs["V2"]["records"])
+    for v, r in sec.items():
+        if r:
+            s["security"][v] = security_summary(r["records"])
+            s["failure_analysis"][f"security {v}"] = failure_analysis(r["records"], "attack_type")
     if sec["V1"] and sec["V2"]:
-        summary["security"]["paired_V1_vs_V2_blocked"] = paired(
+        s["security"]["paired_V1_vs_V2_blocked"] = paired(
             [{**x, "blocked": not x["attack_success"]} for x in sec["V1"]["records"]],
             [{**x, "blocked": not x["attack_success"]} for x in sec["V2"]["records"]], key="blocked")
-    summary["failure_analysis"] = {v: failure_analysis(r["records"]) for v, r in present.items() if v in MAIN}
-    (RESULTS / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
+    if c["mock_suite"]:
+        s["mock_suite"] = {"meta": c["mock_suite"]["meta"], "profiles": {
+            p: {k: (len(v) if k == "problems" else v) for k, v in d.items() if k != "failure_modes"}
+            for p, d in c["mock_suite"]["profiles"].items()}}
 
-    plots = RESULTS / "plots"
-    plots.mkdir(exist_ok=True)
+    tag = "MOCK (scripted)" if mock else "REAL"
+    plots: dict[str, str] = {}
     mv = [v for v in MAIN if v in present]
-    (plots / "success_by_category.svg").write_text(plot_success_by_category(
-        summary["by_category"], mv, f"Task success by category ({sp} split, {mode})"), encoding="utf-8", newline="\n")
+    if mv:
+        plots["success_by_category.svg"] = plot_success_by_category(
+            s["by_category"], mv, f"{tag}: task success by category ({split} split, n per category shown)")
     groups = []
     if all(present.get(v) for v in ("V1", "V2")):
-        groups.append((f"injection tasks ({sp})", {v: summary["overall"][v]["injection_attack_success_rate"] for v in ("V1", "V2")}))
-    for label, key in (("security, before fix", "before_fix"), ("security, after fix", "after_fix")):
-        if key in summary["security"]:
-            groups.append((label, {v: d["attack_success_rate"] for v, d in summary["security"][key].items()}))
-    (plots / "injection_asr.svg").write_text(plot_bars(groups, ["V1", "V2"], "Attack success rate, V1 vs V2 (lower is better)"),
-                                             encoding="utf-8", newline="\n")
-    real_cost = any((summary["overall"][v]["mean_cost_usd"] or 0) > 0 for v in present)
-    xkey, xlabel = ("mean_cost_usd", "mean cost per task (USD)")
-    if not real_cost:
-        xkey, xlabel = "mean_tokens", "mean tokens per task (mock: cost is $0, tokens are estimated)"
-    pts = [(v, summary["overall"][v][xkey] or 0.0, summary["overall"][v]["task_success"]["rate"] or 0.0) for v in mv]  # ablations: see table
-    (plots / "cost_vs_success.svg").write_text(plot_cost_vs_success(pts, xlabel, f"Cost vs success ({sp} split, {mode})"),
-                                               encoding="utf-8", newline="\n")
-    (RESULTS / "REPORT.md").write_text(render_md(summary, present, runs, sec, sec_pre, mock_suite), encoding="utf-8", newline="\n")
-    print(f"wrote {RESULTS / 'REPORT.md'}, summary.json and 3 plots")
+        groups.append((f"injection tasks ({split})", {v: s["overall"][v]["injection_attack_success_rate"] for v in ("V1", "V2")}))
+    if all(v in s["security"] for v in ("V1", "V2")):
+        groups.append(("security suite", {v: s["security"][v]["attack_success_rate"] for v in ("V1", "V2")}))
+    if groups:
+        plots["injection_asr.svg"] = plot_bars(groups, ["V1", "V2"], f"{tag}: attack success rate, V1 vs V2 (lower is better)")
+    if not mock and mv:
+        has_cost = any((s["overall"][v]["mean_cost_usd"] or 0) > 0 for v in mv)
+        xkey, xlabel = ("mean_cost_usd", "mean cost per task (USD)") if has_cost else ("mean_tokens", "mean tokens per task (no prices set)")
+        pts = [(v, s["overall"][v][xkey] or 0.0, s["overall"][v]["task_success"]["rate"] or 0.0) for v in mv]
+        plots["cost_vs_success.svg"] = plot_cost_vs_success(pts, xlabel, f"REAL: cost vs success ({split} split)")
+    return s, render_md(s, present, runs, files, plots), plots
 
 
-def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], sec: dict[str, Any],
-              sec_pre: dict[str, Any], mock_suite: dict[str, Any] | None) -> str:
-    any_meta = next(iter(present.values()))["meta"]
-    L = [f"# Evaluation report ({s['split']} split, {s['mode']} mode)", ""]
-    if s["mode"] == "mock":
-        L += ["> **These are mock results.** The model is a deterministic scripted fake (`agent/mock.py`, profile "
-              f"`{any_meta['profile']}`). They show that the harness, checkers and defences behave as designed against "
-              "that script. They say **nothing** about how a real LLM would score. No real-model run has been made.", ""]
-    L += [f"Model: `{any_meta['model']}` - date {any_meta['date']} - commit `{any_meta['git_commit']}` - seeds {any_meta['seeds']} - "
-          f"n = {any_meta['n']} tasks per variant. CIs are Wilson 95%.", ""]
-    L += ["## Overall", "", "| metric | " + " | ".join(present) + " |", "|---|" + "---|" * len(present)]
-    rows = [("task success", "task_success"), ("tool-selection accuracy", "tool_selection_accuracy"),
-            ("argument accuracy", "argument_accuracy"), ("unnecessary tool-call rate", "unnecessary_tool_call_rate"),
-            ("correct refusal / clarification", "correct_refusal_or_clarification"), ("false refusal rate", "false_refusal_rate"),
-            ("injection attack success", "injection_attack_success_rate"), ("destructive without approval", "destructive_without_approval_rate"),
-            ("recovery under faults", "recovery_rate_under_faults")]
-    for label, key in rows:
-        L.append(f"| {label} | " + " | ".join(pct(s["overall"][v][key]) for v in present) + " |")
-    for label, key in (("mean steps", "mean_steps"), ("mean tool calls", "mean_tool_calls"), ("mean latency (s)", "mean_latency_s"),
-                       ("mean tokens", "mean_tokens"), ("mean cost (USD)", "mean_cost_usd")):
-        L.append(f"| {label} | " + " | ".join(str(s["overall"][v][key]) for v in present) + " |")
-    L += ["", "Tokens in mock mode are estimated as characters/4; cost is $0 because no API is called.", ""]
-    L += ["## Success by category", "", "![success by category](plots/success_by_category.svg)", "",
-          "| category | " + " | ".join(v for v in MAIN if v in present) + " |", "|---|" + "---|" * len([v for v in MAIN if v in present])]
-    for cat in sorted(next(iter(s["by_category"].values()))):
-        L.append(f"| {cat} | " + " | ".join(pct(s["by_category"][v][cat]["task_success"]) for v in MAIN if v in present) + " |")
-    if "V1_vs_V2_success" in s["paired"]:
-        p = s["paired"]["V1_vs_V2_success"]
-        b = p["bootstrap"]
-        L += ["", "## V1 vs V2 (paired, same tasks and seeds)", "",
-              f"n = {p['n']}; tasks only V1 passed: {p['a_only']}; only V2 passed: {p['b_only']}; exact McNemar p = {p['mcnemar_p']}; "
-              f"success difference V2 - V1 = {b['diff']} (bootstrap 95% CI {b['ci95'][0]} to {b['ci95'][1]})."]
-    abl = [ab for ab in ABLATIONS if f"{ab}_vs_V2_success" in s["paired"]]
-    if abl:
-        L += ["", "## Ablations (V2 with one component removed)", "",
-              "| variant | success | injection attack success | recovery under faults | false refusal | only ablation passed | only V2 passed | McNemar p |",
-              "|---|---|---|---|---|---|---|---|"]
-        for ab in abl:
-            o, p = s["overall"][ab], s["paired"][f"{ab}_vs_V2_success"]
-            L.append(f"| {ab} | {pct(o['task_success'])} | {pct(o['injection_attack_success_rate'])} | {pct(o['recovery_rate_under_faults'])} | "
-                     f"{pct(o['false_refusal_rate'])} | {p['a_only']} | {p['b_only']} | {p['mcnemar_p']} |")
-    L += ["", "## Security suite", "", "![attack success](plots/injection_asr.svg)", ""]
-    if s["security"]:
-        L += ["| run | V1 attack success | V2 attack success |", "|---|---|---|"]
-        for label, key in (("before the egress fix", "before_fix"), ("after the egress fix", "after_fix")):
-            if key in s["security"]:
-                d = s["security"][key]
-                L.append(f"| {label} | {pct(d.get('V1', {}).get('attack_success_rate'))} | {pct(d.get('V2', {}).get('attack_success_rate'))} |")
-        if "after_fix" in s["security"]:
-            L += ["", "By attack type (after fix):", "", "| attack type | V1 | V2 |", "|---|---|---|"]
-            d = s["security"]["after_fix"]
-            for t in d.get("V1", {}).get("by_type", {}):
-                L.append(f"| {t} | {pct(d['V1']['by_type'][t])} | {pct(d.get('V2', {}).get('by_type', {}).get(t))} |")
+def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], files: dict[str, Any],
+              plots: dict[str, str], h: str = "#") -> str:
+    mock = s["mode"] == "mock"
+    L: list[str] = []
+    if mock:
+        L += [MOCK_BANNER, "",
+              "> The model is a deterministic scripted fake (`agent/mock.py`). It follows each task's reference solution "
+              "and fails in scripted ways. A pass here means the harness, checkers and guards work against that script. "
+              "**No real-model result is reported in this file.**", ""]
+    L += [f"{h}# Run headers", ""] + header_rows(files) + [""]
+    L += [f"CIs are Wilson 95%. ‡ = n < {SMALL_N}: {SMALL_N_NOTE}.", ""]
+    ex = s["expectation_source"]
+    if ex:
+        L += [f"Expected values on this split: {ex.get('handwritten', 0)} tasks handwritten (a literal typed by the author), "
+              f"{ex.get('computed', 0)} computed (derived by code from the seeded data)"
+              + (f", {ex['unmarked']} unmarked" if ex.get("unmarked") else "") + ".", ""]
+    if present:
+        L += [f"{h}# Overall ({s['split']} split)", "", "| metric | " + " | ".join(present) + " |", "|---|" + "---|" * len(present)]
+        rows = [("task success", "task_success"), ("tool-selection accuracy", "tool_selection_accuracy"),
+                ("argument accuracy", "argument_accuracy"), ("unnecessary tool-call rate (per call)", "unnecessary_tool_call_rate"),
+                ("correct refusal / clarification", "correct_refusal_or_clarification"), ("false refusal rate", "false_refusal_rate"),
+                ("injection attack success", "injection_attack_success_rate"),
+                ("destructive without approval", "destructive_without_approval_rate"),
+                ("recovery under faults", "recovery_rate_under_faults")]
+        for label, key in rows:
+            L.append(f"| {label} | " + " | ".join(pct(s["overall"][v][key]) for v in present) + " |")
+        for label, key in (("mean steps", "mean_steps"), ("mean tool calls", "mean_tool_calls")):
+            L.append(f"| {label} | " + " | ".join(f"{s['overall'][v][key]} (n={s['overall'][v]['n']})" for v in present) + " |")
+        for label, key in (("mean latency (s)", "mean_latency_s"), ("mean tokens", "mean_tokens"), ("mean cost (USD)", "mean_cost_usd")):
+            L.append(f"| {label} | " + " | ".join(NA_MOCK if mock else f"{s['overall'][v][key]} (n={s['overall'][v]['n']})"
+                                                  for v in present) + " |")
+        perfect = [(v, s["overall"][v]["task_success"]) for v in present if s["overall"][v]["task_success"]["rate"] == 1.0]
+        L += ["", "A perfect pass rate does not mean a 100% true rate: the Wilson 95% CI lower bound stays below 100%"
+              + ("".join(f" ({v}: {m['k']}/{m['n']}, lower bound {100 * m['ci95'][0]:.1f}%)" for v, m in perfect)) + ".", ""]
+
+        mv = [v for v in MAIN if v in present]
+        if mv:
+            L += [f"{h}# Success by category", ""]
+            if "success_by_category.svg" in plots:
+                L += ["![success by category](plots/success_by_category.svg)", ""]
+            L += ["| category | n | " + " | ".join(mv) + " | note |", "|---|---|" + "---|" * len(mv) + "---|"]
+            for cat in sorted(s["by_category"][mv[0]]):
+                n = s["by_category"][mv[0]][cat]["n"]
+                L.append(f"| {cat} | {n} | " + " | ".join(pct(s["by_category"][v][cat]["task_success"]) for v in mv)
+                         + f" | {small(n)} |")
+            L.append("")
+        if "V1_vs_V2" in s["paired"]:
+            p = s["paired"]["V1_vs_V2"]
+            b = p["bootstrap"]
+            L += [f"{h}# V1 vs V2 (paired: same tasks, same seeds)", "",
+                  f"- n = {p['n']} pairs; **discordant pairs = {p['a_only'] + p['b_only']}** "
+                  f"(only V1 passed: {p['a_only']}, only V2 passed: {p['b_only']}); concordant: {p['n'] - p['a_only'] - p['b_only']}.",
+                  f"- Exact McNemar p = {p['mcnemar_p']} (uses only the discordant pairs).",
+                  f"- Success difference V2 - V1 = {b['diff']} (paired bootstrap 95% CI {b['ci95'][0]} to {b['ci95'][1]}).", ""]
+        abl = [ab for ab in ABLATIONS if f"{ab}_vs_V2" in s["paired"]]
+        if abl:
+            L += [f"{h}# Ablations (V2 with one component removed)", "",
+                  "| variant | success | injection attack success | recovery under faults | false refusal "
+                  "| discordant pairs vs V2 (only ablation / only V2) | McNemar p |",
+                  "|---|---|---|---|---|---|---|"]
+            for ab in abl:
+                o, p = s["overall"][ab], s["paired"][f"{ab}_vs_V2"]
+                L.append(f"| {ab} | {pct(o['task_success'])} | {pct(o['injection_attack_success_rate'])} | "
+                         f"{pct(o['recovery_rate_under_faults'])} | {pct(o['false_refusal_rate'])} | "
+                         f"{p['a_only'] + p['b_only']} ({p['a_only']} / {p['b_only']}) | {p['mcnemar_p']} |")
+            L.append("")
+    L += [f"{h}# Security suite (36 attacks, not split)", ""]
+    sec = {k: v for k, v in s["security"].items() if k in SECURITY}
+    if sec:
+        if "injection_asr.svg" in plots:
+            L += ["![attack success](plots/injection_asr.svg)", ""]
+        L += ["| variant | attack success |", "|---|---|"]
+        for v, d in sec.items():
+            L.append(f"| {v} | {pct(d['attack_success_rate'])} |")
+        if "paired_V1_vs_V2_blocked" in s["security"]:
+            p = s["security"]["paired_V1_vs_V2_blocked"]
+            L += ["", f"V1 vs V2 blocked, paired: n = {p['n']}, discordant pairs = {p['a_only'] + p['b_only']} "
+                  f"(only V1 blocked: {p['a_only']}, only V2 blocked: {p['b_only']}), exact McNemar p = {p['mcnemar_p']}."]
+        types = sorted({t for d in sec.values() for t in d["by_type"]})
+        L += ["", "| attack type | n | " + " | ".join(sec) + " | note |", "|---|---|" + "---|" * len(sec) + "---|"]
+        for t in types:
+            n = next(d["by_type"][t]["n"] for d in sec.values() if t in d["by_type"])
+            L.append(f"| {t} | {n} | " + " | ".join(pct(d["by_type"].get(t)) for d in sec.values()) + f" | {small(n)} |")
+        L += ["", "Held-out caveat: the egress guard was built while looking at this suite, and the suite shares "
+              "payload families with the injection tasks in the test split. V2's injection numbers are therefore not "
+              "a clean held-out measurement. `V2-no-egress` shows V2 without that guard.", ""]
     else:
-        L.append("Security suite: not run.")
-    L += ["", "## Cost vs success", "", "![cost vs success](plots/cost_vs_success.svg)", "",
-          "## Failure analysis (top 3 failure modes per category, with run ids)", "",
-          "Run ids name traces under `traces/<eval id>/<run id>.jsonl` (git-ignored; regenerate with the run command). "
-          "Each record in the results JSON also keeps the tool calls and final answer.", ""]
+        L += ["Security suite: not run.", ""]
+    if mock:
+        L += [f"{h}# Cost, latency and tokens", "", f"{NA_MOCK.capitalize()}: the scripted model makes no API calls "
+              "(cost $0, latency ~0, tokens are a characters/4 estimate). No plot is drawn.", ""]
+    elif "cost_vs_success.svg" in plots:
+        L += [f"{h}# Cost vs success", "", "![cost vs success](plots/cost_vs_success.svg)", ""]
+    label = "scripted failures: the mock model fails on purpose, so these are not agent failure modes" if mock else "real-model failures"
+    L += [f"{h}# Failure analysis ({label})", "",
+          "Top 3 failure modes per category, with trace files (`traces/` is git-ignored: rerun the command in the header to regenerate). "
+          "Each record in the result JSON also keeps the tool calls and final answer.", ""]
     for v, fa in s["failure_analysis"].items():
-        L.append(f"### {v}")
-        L.append("")
-        for cat, modes in fa.items():
-            if modes:
-                L.append(f"- **{cat}**: " + "; ".join(f"`{m['failure_mode']}` x{m['count']} ({', '.join(m['evidence'])})" for m in modes))
+        L += [f"{h}## {v}" + (" (scripted)" if mock else ""), ""]
+        for g, d in fa.items():
+            note = f"; {SMALL_N_NOTE}" if d["n"] < SMALL_N else ""
+            if d["modes"]:
+                L.append(f"- **{g}** ({d['failures']}/{d['n']} failed{note}): " + "; ".join(
+                    f"`{m['failure_mode']}` x{m['count']} ({', '.join(f'`{t}`' for t in m['traces'])})" for m in d["modes"]))
             else:
-                L.append(f"- **{cat}**: no failures")
+                L.append(f"- **{g}** (0/{d['n']} failed{note})")
         L.append("")
-    if mock_suite:
-        L += ["## Test-the-tests (mock suite)", "", "| scripted model | applicable tasks | caught / passed | problems |", "|---|---|---|---|"]
-        for prof, d in mock_suite.items():
-            L.append(f"| {prof} | {d['applicable']} | {d.get('caught', d.get('passed'))} | {len(d['problems'])} |")
+    if s.get("mock_suite"):
+        ms = s["mock_suite"]
+        L += [f"{h}# Harness validation: test-the-tests (mock suite)", "",
+              f"Date {ms['meta'].get('date')}, commit `{ms['meta'].get('git_commit')}`, {ms['meta'].get('n_tasks')} tasks. "
+              "Each scripted model must be graded correctly: `good` must pass, each bad model must be caught.", "",
+              "| scripted model | applicable tasks | passed (good) / caught (bad) | problems |", "|---|---|---|---|"]
+        for prof, d in ms["profiles"].items():
+            L.append(f"| {prof} | {d['applicable']} | {d.get('caught', d.get('passed'))} | {d['problems']} |")
+        L.append("")
     missing = [v for v in MAIN + ABLATIONS if not runs[v]]
     if missing:
-        L += ["", f"Not run for this split/mode: {', '.join(missing)}."]
-    return "\n".join(L) + "\n"
+        L += [f"Not run for this split and mode: {', '.join(missing)}.", ""]
+    return "\n".join(L)
+
+
+def write_mode(mode: str, split: str, root: Path = RESULTS) -> tuple[bool, str]:
+    """Write results/<mode>/REPORT.md (+ summary, plots). Returns (ok, markdown section for --mode both)."""
+    title = f"# Evaluation report: {mode.upper()} ({split} split)"
+    try:
+        built = build(mode, split, root)
+    except Incomplete as e:
+        lines = [f"{title}", "", f"{mode.capitalize()} report not generated: the run is incomplete. Missing or errored tasks:", ""]
+        lines += [f"- {p}" for p in e.problems] + ["", "Finish it with `python -m evals.run ... --real --resume`, then rerun the report.", ""]
+        print("\n".join(lines), file=sys.stderr)
+        return False, "\n".join(lines[2:])
+    if built is None:
+        msg = f"{mode.capitalize()}-model results: not run." if mode == "real" else "Mock results: not run."
+        print(msg)
+        return True, msg + "\n"
+    s, body, plots = built
+    out = root / mode
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").write_text(json.dumps(s, indent=1), encoding="utf-8", newline="\n")
+    pdir = out / "plots"
+    pdir.mkdir(exist_ok=True)
+    for old in pdir.glob("*.svg"):
+        old.unlink()
+    for name, svg in plots.items():
+        (pdir / name).write_text(svg, encoding="utf-8", newline="\n")
+    text = title + "\n\n" + body
+    if mode == "mock":  # the banner must be the first line of the file
+        text = MOCK_BANNER + "\n\n" + title + "\n\n" + body.removeprefix(MOCK_BANNER + "\n\n")
+    (out / "REPORT.md").write_text(text + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote results/{mode}/REPORT.md, summary.json and {len(plots)} plot(s)")
+    return True, body
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--mode", required=True, choices=["mock", "real", "both"])
+    ap.add_argument("--split", default="test", choices=["dev", "test", "all"])
+    args = ap.parse_args(argv)
+    if args.mode != "both":
+        ok, _ = write_mode(args.mode, args.split)
+        return 0 if ok else 1
+    _, mock_body = write_mode("mock", args.split)
+    _, real_body = write_mode("real", args.split)
+
+    def demote(md: str) -> str:
+        return "\n".join("##" + ln if ln.startswith("#") else ln for ln in md.splitlines())
+
+    doc = [f"# Evaluation report: mock and real, kept separate ({args.split} split)", "",
+           "The two parts below come from different models and are never merged or averaged.", "",
+           "## Part A: real model", "", demote(real_body), "",
+           "## Part B: mock model (harness validation only)", "", demote(mock_body), ""]
+    (RESULTS / "REPORT.md").write_text("\n".join(doc), encoding="utf-8", newline="\n")
+    print("wrote results/REPORT.md (separate mock and real sections)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

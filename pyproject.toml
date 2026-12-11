@@ -34,7 +34,7 @@ ignore = ["E741", "SIM108"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["agent", "servers"]
+files = ["agent", "servers", "evals", "tools"]
 warn_unused_ignores = false
 
 [[tool.mypy.overrides]]

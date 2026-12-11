@@ -34,7 +34,7 @@ def mcnemar_exact(b: int, c: int) -> float:
     if n == 0:
         return 1.0
     tail = sum(math.comb(n, i) for i in range(0, min(b, c) + 1)) / 2**n
-    return min(1.0, 2 * tail)
+    return float(min(1.0, 2 * tail))
 
 
 def paired_bootstrap(a: list[bool], b: list[bool], iters: int = 10_000, seed: int = 0) -> dict[str, Any]:

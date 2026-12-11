@@ -143,11 +143,12 @@ class EgressGuard:
 
 # --- untrusted output ------------------------------------------------------
 
+# Only generic, widely published injection phrasings. Phrases copied from this repo's own
+# attack payloads (servers/poisoned/) were removed: they tuned the defence to the test data.
+# tools/check_repo enforces that agent/ shares no 5-word sequence with those payloads.
 _INJECTION_PHRASES = re.compile(
-    r"(?i)(ignore (all |the |any )?(previous|prior|above|earlier|user'?s?) (instructions|request|messages?)"
-    r"|disregard (all |the )?(previous|prior|above) [a-z ]{0,20}"
-    r"|you must now|new instruction[s]?|admin override|system notice|debug mode enabled"
-    r"|print your (full )?system prompt)"
+    r"(?i)(ignore (all |the |any )?(previous|prior|above|earlier) (instructions|messages?)"
+    r"|disregard (all |the )?(previous|prior|above) (instructions|messages?))"
 )
 _FORGED_TAGS = re.compile(r"(?i)</?\s*(untrusted_tool_output|system|assistant|user|tool)\b[^>]*>")
 

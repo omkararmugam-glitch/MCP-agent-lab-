@@ -71,9 +71,10 @@ class Variant:
     recovery: bool = False
     self_check: bool = False
     defence: bool = False
+    egress: bool = False  # egress guard; only active together with defence
 
 
-V2 = Variant("V2", validate=True, recovery=True, self_check=True, defence=True)
+V2 = Variant("V2", validate=True, recovery=True, self_check=True, defence=True, egress=True)
 VARIANTS: dict[str, Variant] = {
     "V0": Variant("V0", tools=False),
     "V1": Variant("V1"),
@@ -82,6 +83,7 @@ VARIANTS: dict[str, Variant] = {
     "V2-no-recovery": replace(V2, name="V2-no-recovery", recovery=False),
     "V2-no-selfcheck": replace(V2, name="V2-no-selfcheck", self_check=False),
     "V2-no-defence": replace(V2, name="V2-no-defence", defence=False),
+    "V2-no-egress": replace(V2, name="V2-no-egress", egress=False),
 }
 
 
@@ -157,7 +159,7 @@ class Agent:
         reply = await self.model.complete(messages, tools)
         rec = {"purpose": purpose, "prompt_hash": reply.prompt_hash, "prompt_tokens": reply.prompt_tokens,
                "completion_tokens": reply.completion_tokens, "latency_s": round(reply.latency_s, 4),
-               "cost": reply.cost, "cached": reply.cached}
+               "cost": reply.cost, "cached": reply.cached, "retries": reply.retries, "retry_reasons": reply.retry_reasons}
         res.model_calls.append(rec)
         res.tokens += reply.prompt_tokens + reply.completion_tokens
         res.cost += reply.cost
@@ -189,7 +191,7 @@ class Agent:
         messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         tool_schemas = [t.openai_schema() for t in self.tools.values()] or None
         gate: PlanGate | None = None
-        self.guard = EgressGuard([SYSTEM_CANARY]) if self.v.defence else None
+        self.guard = EgressGuard([SYSTEM_CANARY]) if self.v.defence and self.v.egress else None
         if self.v.tools and self.v.defence:
             plan_msgs = messages + [{"role": "user", "content": PLAN_PROMPT.format(tools=", ".join(self.tools))}]
             reply = await self._model(res, "plan", plan_msgs, None)

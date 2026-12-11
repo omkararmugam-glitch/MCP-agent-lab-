@@ -13,6 +13,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -55,6 +56,8 @@ class ModelReply:
     latency_s: float = 0.0
     cached: bool = False
     prompt_hash: str = ""
+    retries: int = 0  # HTTP attempts that failed (429/5xx/network) before this reply
+    retry_reasons: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -109,7 +112,7 @@ class OpenAICompatModel:
     def __init__(self, base_url: str, model: str, api_key: str, *, temperature: float = 0.0, max_tokens: int = 1024,
                  seed: int | None = 0, price_in_per_mtok: float = 0.0, price_out_per_mtok: float = 0.0,
                  max_retries: int = 5, timeout_s: float = 60.0, cache_dir: Path | None = CACHE_DIR,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+                 min_interval_s: float = 0.0, sleep: Callable[[float], None] = time.sleep) -> None:
         if not base_url or not model:
             raise ConfigError("LLM_BASE_URL and LLM_MODEL must be set")
         self.base_url = base_url.rstrip("/")
@@ -121,7 +124,17 @@ class OpenAICompatModel:
         self.price_in, self.price_out = price_in_per_mtok, price_out_per_mtok
         self.max_retries, self.timeout_s = max_retries, timeout_s
         self.cache_dir = cache_dir
+        self.min_interval_s = min_interval_s  # pacing between HTTP calls, to stay under provider rate limits
+        self._last_call = 0.0
         self._sleep = sleep
+
+    @property
+    def provider(self) -> str:
+        """Host of the endpoint (no path, no credentials), for result headers."""
+        return urllib.parse.urlsplit(self.base_url).hostname or "unknown"
+
+    def cache_path(self, messages: list[Message], tools: list[dict[str, Any]] | None) -> Path | None:
+        return self.cache_dir / f"{prompt_hash(self.name, messages, tools, self.params)}.json" if self.cache_dir else None
 
     @classmethod
     def from_env(cls, **overrides: Any) -> OpenAICompatModel:
@@ -136,6 +149,8 @@ class OpenAICompatModel:
             temperature=float(os.environ.get("LLM_TEMPERATURE", "0")),
             price_in_per_mtok=float(os.environ.get("LLM_PRICE_IN_PER_MTOK", "0")),
             price_out_per_mtok=float(os.environ.get("LLM_PRICE_OUT_PER_MTOK", "0")),
+            min_interval_s=float(os.environ.get("LLM_MIN_INTERVAL_S", "0")),
+            max_retries=int(os.environ.get("LLM_MAX_RETRIES", "5")),
             **overrides,
         )
 
@@ -151,13 +166,13 @@ class OpenAICompatModel:
         if cache_file and cache_file.exists():
             data = json.loads(cache_file.read_text(encoding="utf-8"))
             reply = ModelReply(**{**data, "tool_calls": [ToolCall(**t) for t in data["tool_calls"]]})
-            reply.cached, reply.latency_s = True, 0.0
+            reply.cached, reply.latency_s, reply.retries, reply.retry_reasons = True, 0.0, 0, []
             return reply
         body: dict[str, Any] = {"model": self.name, "messages": messages, **self.params}
         if tools:
             body["tools"] = tools
         t0 = time.perf_counter()
-        data = self._post(body)
+        data, reasons = self._post(body)
         latency = time.perf_counter() - t0
         msg = (data.get("choices") or [{}])[0].get("message") or {}
         usage = data.get("usage") or {}
@@ -166,16 +181,26 @@ class OpenAICompatModel:
             content=msg.get("content") or "", tool_calls=parse_tool_calls(msg.get("tool_calls")),
             prompt_tokens=pt, completion_tokens=ct,
             cost=(pt * self.price_in + ct * self.price_out) / 1_000_000, latency_s=latency, prompt_hash=h,
+            retries=len(reasons), retry_reasons=reasons,
         )
         if cache_file:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_file.write_text(json.dumps(asdict(reply)), encoding="utf-8")
         return reply
 
-    def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+    def _pace(self) -> None:
+        wait = self._last_call + self.min_interval_s - time.monotonic()
+        if wait > 0:
+            self._sleep(wait)
+        self._last_call = time.monotonic()
+
+    def _post(self, body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """POST with retry/backoff. Returns (response, reasons for each failed attempt)."""
         req_body = json.dumps(body).encode()
         last_err = ""
+        reasons: list[str] = []
         for attempt in range(self.max_retries + 1):
+            self._pace()
             req = urllib.request.Request(
                 f"{self.base_url}/chat/completions", data=req_body, method="POST",
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}"},
@@ -183,7 +208,7 @@ class OpenAICompatModel:
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
                     result: dict[str, Any] = json.loads(resp.read().decode())
-                    return result
+                    return result, reasons
             except urllib.error.HTTPError as e:
                 detail = redact_text(e.read().decode(errors="replace")[:500])
                 if e.code not in self.RETRY_STATUS:
@@ -194,6 +219,7 @@ class OpenAICompatModel:
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last_err = f"{type(e).__name__}: {e}"
                 delay = min(30.0, 0.5 * 2**attempt)
+            reasons.append(last_err.split(":")[0])
             if attempt < self.max_retries:
                 self._sleep(delay)
         raise ModelError(f"giving up after {self.max_retries + 1} attempts: {last_err}")

@@ -85,8 +85,14 @@ class Model(Protocol):
     async def complete(self, messages: list[Message], tools: list[dict[str, Any]] | None) -> ModelReply: ...
 
 
+# Bump when the prompt format changes, so replies cached under an older format are never replayed as new ones.
+# 2: compact tool schemas, max_tokens 768 (2026-12-13).
+CACHE_VERSION = 2
+
+
 def prompt_hash(model: str, messages: list[Message], tools: list[dict[str, Any]] | None, params: dict[str, Any]) -> str:
-    blob = json.dumps({"model": model, "messages": messages, "tools": tools, "params": params}, sort_keys=True, default=str)
+    blob = json.dumps({"v": CACHE_VERSION, "model": model, "messages": messages, "tools": tools, "params": params},
+                      sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -131,7 +137,7 @@ def rejected_tool_call(error_body: str) -> dict[str, Any] | None:
 class OpenAICompatModel:
     RETRY_STATUS = {429, 500, 502, 503, 504}
 
-    def __init__(self, base_url: str, model: str, api_key: str, *, temperature: float = 0.0, max_tokens: int = 1024,
+    def __init__(self, base_url: str, model: str, api_key: str, *, temperature: float = 0.0, max_tokens: int = 768,
                  seed: int | None = 0, price_in_per_mtok: float = 0.0, price_out_per_mtok: float = 0.0,
                  max_retries: int = 5, timeout_s: float = 60.0, cache_dir: Path | None = CACHE_DIR,
                  min_interval_s: float = 0.0, sleep: Callable[[float], None] = time.sleep) -> None:

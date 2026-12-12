@@ -237,7 +237,8 @@ def build(mode: str, split: str, root: Path = RESULTS) -> tuple[dict[str, Any], 
         s["by_category"][v] = by_category(r["records"])
         s["failure_analysis"][v] = failure_analysis(r["records"])
     if present:
-        s["expectation_source"] = expectation_counts(next(iter(present.values()))["records"])
+        # one record per task id across all variants: variants may have run different task subsets
+        s["expectation_source"] = expectation_counts(list({x["task_id"]: x for r in present.values() for x in r["records"]}.values()))
     for v, r in present.items():
         if v != "V2" and runs["V2"]:
             s["paired"][f"{v}_vs_V2"] = paired(r["records"], runs["V2"]["records"])
@@ -316,9 +317,10 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
             if "success_by_category.svg" in plots:
                 L += ["![success by category](plots/success_by_category.svg)", ""]
             L += ["| category | n | " + " | ".join(mv) + " | note |", "|---|---|" + "---|" * len(mv) + "---|"]
-            for cat in sorted(s["by_category"][mv[0]]):
-                n = s["by_category"][mv[0]][cat]["n"]
-                L.append(f"| {cat} | {n} | " + " | ".join(pct(s["by_category"][v][cat]["task_success"]) for v in mv)
+            for cat in sorted({c for v in mv for c in s["by_category"][v]}):
+                n = max(s["by_category"][v][cat]["n"] for v in mv if cat in s["by_category"][v])
+                L.append(f"| {cat} | {n} | " + " | ".join(pct(s["by_category"][v][cat]["task_success"])
+                                                          if cat in s["by_category"][v] else "not run" for v in mv)
                          + f" | {small(n)} |")
             L.append("")
         if "V1_vs_V2" in s["paired"]:

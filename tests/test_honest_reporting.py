@@ -135,6 +135,25 @@ def test_mock_report_has_banner_ci_and_no_cost_plot(tmp_path: Path) -> None:
     assert "traces/pytest/multi-04-V2.jsonl" in md or "0/" in md  # failures, if any, cite trace files
 
 
+@pytest.mark.eval
+def test_report_covers_tasks_of_every_variant(tmp_path: Path) -> None:
+    # V1 ran a subset of V2's tasks: every category and every task must still be reported.
+    tasks = [_task("multi-04"), _task("recov-01")]
+    build_sandbox(tmp_path / "sb", 0)
+
+    async def fn(hub: MCPHub) -> list[dict[str, Any]]:
+        return [await run_task(hub, t, "V2", ScriptedModel(Script.from_task(t), "realistic"), "pytest") for t in tasks]
+
+    recs = _hub(tmp_path / "sb", fn)
+    for v, rs in (("V1", recs[:1]), ("V2", recs)):
+        meta = {"mode": "mock", "provider": "scripted", "model": "mock-realistic", "n": len(rs), "n_tasks": len(rs),
+                "split": "dev", "complete": True}
+        write_result("mock", f"tasks-dev-{v}.json", {"meta": meta, "records": [dict(r, variant=v) for r in rs]}, root=tmp_path)
+    summary, md, _ = report.build("mock", "dev", root=tmp_path)  # type: ignore[misc]
+    assert sum(summary["expectation_source"].values()) == 2
+    assert any(line.startswith("| error_recovery |") and "not run" in line for line in md.splitlines())
+
+
 @pytest.mark.unit
 def test_report_without_banner_is_detected() -> None:
     # The banner is what the committed-report test looks for; a report body without it must not pass that check.

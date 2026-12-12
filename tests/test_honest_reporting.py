@@ -316,6 +316,22 @@ def test_check_repo_detects_groq_keys() -> None:
 
 
 @pytest.mark.unit
+def test_provider_rejected_tool_call_becomes_a_normal_tool_call() -> None:
+    # Regression (dev prec-06, real run): Groq answered HTTP 400 tool_use_failed when the model called
+    # `convert_units` (unprefixed); the task errored and the run could never complete.
+    from agent.models import parse_tool_calls, rejected_tool_call
+    gen = json.dumps({"name": "convert_units", "arguments": {"value": 5, "from_unit": "km", "to_unit": "mi"}})
+    body = json.dumps({"error": {"message": "Tool call validation failed", "type": "invalid_request_error",
+                                 "code": "tool_use_failed", "failed_generation": gen}})
+    resp = rejected_tool_call(body)
+    assert resp is not None
+    (tc,) = parse_tool_calls(resp["choices"][0]["message"]["tool_calls"])
+    assert tc.name == "convert_units" and tc.arguments == {"value": 5, "from_unit": "km", "to_unit": "mi"}
+    assert rejected_tool_call(json.dumps({"error": {"code": "invalid_api_key"}})) is None  # other 400s still raise
+    assert rejected_tool_call("not json") is None
+
+
+@pytest.mark.unit
 def test_check_repo_license(tmp_path: Path) -> None:
     assert check_repo.check_license() == []  # the repo's own LICENSE
     assert check_repo.check_license(tmp_path) == ["LICENSE: missing"]

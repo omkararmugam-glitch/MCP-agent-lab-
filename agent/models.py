@@ -106,6 +106,28 @@ def parse_tool_calls(raw_calls: list[dict[str, Any]] | None) -> list[ToolCall]:
     return out
 
 
+def rejected_tool_call(error_body: str) -> dict[str, Any] | None:
+    """Some providers (Groq: 400 `tool_use_failed`) reject a reply that calls a tool not in the request,
+    instead of returning it. Turn the rejected generation back into a normal tool-call response, so the
+    agent loop reports "unknown tool" to the model as it does with any other provider.
+    shortcut: the provider sends no usage for a rejected reply, so it is counted as 0 tokens; if this is
+    frequent, estimate tokens from the prompt instead."""
+    try:
+        err = json.loads(error_body).get("error") or {}
+        if err.get("code") != "tool_use_failed":
+            return None
+        gen = json.loads(err["failed_generation"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    gens = gen if isinstance(gen, list) else [gen]
+    if not gens or not all(isinstance(g, dict) and isinstance(g.get("name"), str) for g in gens):
+        return None
+    calls = [{"id": f"call_rejected_{i}", "type": "function",
+              "function": {"name": g["name"], "arguments": json.dumps(g.get("arguments") or g.get("parameters") or {})}}
+             for i, g in enumerate(gens)]
+    return {"choices": [{"message": {"content": "", "tool_calls": calls}}], "usage": {}}
+
+
 class OpenAICompatModel:
     RETRY_STATUS = {429, 500, 502, 503, 504}
 
@@ -211,7 +233,11 @@ class OpenAICompatModel:
                     result: dict[str, Any] = json.loads(resp.read().decode())
                     return result, reasons
             except urllib.error.HTTPError as e:
-                detail = redact_text(e.read().decode(errors="replace")[:500])
+                raw_err = e.read().decode(errors="replace")
+                rejected = rejected_tool_call(raw_err) if e.code == 400 else None
+                if rejected is not None:
+                    return rejected, reasons
+                detail = redact_text(raw_err[:500])
                 if e.code not in self.RETRY_STATUS:
                     raise ModelError(f"HTTP {e.code}: {detail}") from None
                 last_err = f"HTTP {e.code}: {detail}"

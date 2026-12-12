@@ -4,7 +4,7 @@
 
 > **Preliminary vs final.** Stage A (dev split) is *preliminary*: dev tasks were used while fixing the agent. Stages B and C are *final*: pre-registered subsets run once on frozen code, never rerun for better numbers.
 
-Subsets: `evals/subsets.json` (seed 20261213, sha256 `c0ae19505b33`), 20 of 43 test tasks and 20 attacks, stratified by category / attack type.
+Subsets: `evals/subsets.json` (seed 20261213, sha256 `c668691cfceb`), 20 of 43 test tasks and 20 attacks, stratified by category / attack type.
 
 ## Stage status
 

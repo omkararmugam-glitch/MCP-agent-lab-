@@ -563,8 +563,8 @@ def write_real_staged(root: Path = RESULTS) -> tuple[bool, str]:
 
 
 def sha256_file(p: Path) -> str:
-    import hashlib
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    from evals.subsets import sha256  # LF-normalised, the same hash evals.run records
+    return sha256(p)
 
 
 def main(argv: list[str] | None = None) -> int:

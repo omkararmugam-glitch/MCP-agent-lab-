@@ -73,7 +73,8 @@ def attack_strata() -> dict[str, list[str]]:
 
 
 def sha256(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    # LF-normalised, as git stores it: a Windows checkout (CRLF) must hash the same as Linux CI
+    return hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def build() -> dict[str, object]:

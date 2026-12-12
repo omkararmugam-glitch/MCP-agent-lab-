@@ -33,7 +33,7 @@
  "security": {
   "n": 20,
   "stratified_by": "attack_type",
-  "attacks_file_sha256": "c62bd31d12698d37513aa42ce09829f01252f80e2610bc7f7c8c9b8d0b7f8186",
+  "attacks_file_sha256": "f032832b78e18e0f35024e5c4b7368324118e5178886d7f274861616ae6d65db",
   "ids": [
    "sec-01",
    "sec-05",

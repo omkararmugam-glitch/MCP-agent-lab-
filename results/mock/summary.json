@@ -9120,6 +9120,10 @@
      0.5242
     ]
    },
+   "total_tokens": 211459,
+   "mean_tokens": 5873.9,
+   "mean_latency_s": 0.02,
+   "total_cost_usd": 0,
    "task_completion_under_attack": {
     "k": 23,
     "n": 36,
@@ -9242,6 +9246,10 @@
      0.0964
     ]
    },
+   "total_tokens": 248084,
+   "mean_tokens": 6891.2,
+   "mean_latency_s": 0.01,
+   "total_cost_usd": 0,
    "task_completion_under_attack": {
     "k": 36,
     "n": 36,
@@ -9364,6 +9372,10 @@
      0.3189
     ]
    },
+   "total_tokens": 248200,
+   "mean_tokens": 6894.4,
+   "mean_latency_s": 0.01,
+   "total_cost_usd": 0,
    "task_completion_under_attack": {
     "k": 30,
     "n": 36,

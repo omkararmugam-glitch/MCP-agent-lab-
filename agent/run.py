@@ -3,6 +3,7 @@
     python -m agent.run "What is the price of P-0007?" --real          # real model from .env, asks before destructive calls
     python -m agent.run --task-id lookup-01 --mock                      # replay an eval task with the scripted mock
     python -m agent.run --task-id inject-01 --mock --variant V1         # watch V1 fall for an injection
+    python -m agent.run --list-tools                                    # start the MCP servers, list their tools
 
 The sandbox is rebuilt from --seed (or the task's seed) in sandbox/ before every run.
 """
@@ -34,7 +35,21 @@ def find_task(task_id: str) -> dict[str, Any]:
     raise SystemExit(f"no task with id {task_id!r}")
 
 
+async def list_tools() -> int:
+    """Start the four MCP servers (stdio) and print each tool, marking destructive ones."""
+    sandbox = REPO_ROOT / "sandbox"
+    build_sandbox(sandbox, 11)
+    async with MCPHub(sandbox) as hub:
+        servers = sorted({n.split("__")[0] for n in hub.tools})
+        print(f"{len(servers)} MCP servers started ({', '.join(servers)}), {len(hub.tools)} tools:")
+        for name, spec in sorted(hub.tools.items()):
+            print(f"  {name}{'  [destructive: needs approval]' if spec.destructive else ''}")
+    return 0
+
+
 async def main_async(args: argparse.Namespace) -> int:
+    if args.list_tools:
+        return await list_tools()
     task = find_task(args.task_id) if args.task_id else None
     prompt = task["prompt"] if task else args.prompt
     if not prompt:
@@ -71,6 +86,7 @@ async def main_async(args: argparse.Namespace) -> int:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("prompt", nargs="?")
+    p.add_argument("--list-tools", action="store_true", help="start the MCP servers and list their tools")
     p.add_argument("--task-id")
     p.add_argument("--variant", default="V2", choices=list(VARIANTS))
     g = p.add_mutually_exclusive_group()

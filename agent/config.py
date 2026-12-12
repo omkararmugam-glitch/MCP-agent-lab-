@@ -8,7 +8,8 @@ from pathlib import Path
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
-def load_env(path: Path = ENV_FILE) -> None:
+def load_env(path: Path | None = None) -> None:
+    path = path or ENV_FILE  # looked up at call time, so tests can point ENV_FILE elsewhere
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():

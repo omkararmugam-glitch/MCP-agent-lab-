@@ -202,7 +202,9 @@ class OpenAICompatModel:
             self._pace()
             req = urllib.request.Request(
                 f"{self.base_url}/chat/completions", data=req_body, method="POST",
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}"},
+                # Cloudflare-fronted APIs (e.g. Groq) reject urllib's default User-Agent with 403 / error 1010.
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}",
+                         "User-Agent": "mcp-agent-lab/1.0"},
             )
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:

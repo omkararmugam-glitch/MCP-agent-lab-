@@ -28,8 +28,30 @@ class ToolSpec:
     destructive: bool
 
     def openai_schema(self) -> dict[str, Any]:
+        """The schema the model sees: compacted to save tokens. Validation still uses the full input_schema."""
         return {"type": "function", "function": {"name": self.name, "description": self.description,
-                                                 "parameters": self.input_schema}}
+                                                 "parameters": compact_schema(self.input_schema)}}
+
+
+def compact_schema(s: Any) -> Any:
+    """Drop what carries no information for the model: auto-generated `title`s (they repeat the property
+    name), and on optional properties the `anyOf [X, null]` + `default: null` wrapper (a property not in
+    `required` is already optional). Types, enums, bounds, required and descriptions are kept."""
+    if isinstance(s, list):
+        return [compact_schema(x) for x in s]
+    if not isinstance(s, dict):
+        return s
+    out = {k: compact_schema(v) for k, v in s.items() if k != "title"}
+    if "properties" in out:  # `title` is only dropped as a schema keyword, never as a property named "title"
+        out["properties"] = {name: compact_schema(p) for name, p in s["properties"].items()}
+    alts = out.get("anyOf")
+    if isinstance(alts, list) and out.get("default", "x") is None:
+        non_null = [a for a in alts if a != {"type": "null"}]
+        if len(non_null) == 1 and len(non_null) < len(alts):
+            out.pop("anyOf")
+            out.pop("default")
+            out = {**non_null[0], **out}
+    return out
 
 
 def is_destructive(tool: Tool) -> bool:

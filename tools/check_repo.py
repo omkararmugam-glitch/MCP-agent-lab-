@@ -163,11 +163,21 @@ def check_large() -> list[str]:
             for p in tracked.split("\0") if p and (ROOT / p).is_file() and (ROOT / p).stat().st_size > MAX_TRACKED_BYTES]
 
 
+def check_license(root: Path = ROOT) -> list[str]:
+    p = root / "LICENSE"
+    if not p.is_file():
+        return ["LICENSE: missing"]
+    text = p.read_text(encoding="utf-8")
+    ok = text.startswith("MIT License") and "Permission is hereby granted, free of charge" in text
+    return [] if ok else ["LICENSE: not the MIT license text"]
+
+
 def main() -> int:
     files = files_to_scan()
     ids, prompts = test_split()
     sections: dict[str, list[str]] = {"key-like strings": [], "absolute user paths": [], "test-split leakage": [],
-                                      "gitignore / large files": check_gitignore() + check_large()}
+                                      "gitignore / large files": check_gitignore() + check_large(),
+                                      "license": check_license()}
     for p in files:
         rel = p.relative_to(ROOT).as_posix()
         text = read_text(p)

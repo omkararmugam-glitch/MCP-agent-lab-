@@ -316,6 +316,14 @@ def test_check_repo_detects_groq_keys() -> None:
 
 
 @pytest.mark.unit
+def test_check_repo_license(tmp_path: Path) -> None:
+    assert check_repo.check_license() == []  # the repo's own LICENSE
+    assert check_repo.check_license(tmp_path) == ["LICENSE: missing"]
+    (tmp_path / "LICENSE").write_text("All rights reserved.", encoding="utf-8")
+    assert check_repo.check_license(tmp_path) == ["LICENSE: not the MIT license text"]
+
+
+@pytest.mark.unit
 def test_system_prompt_says_tickets_live_in_the_database() -> None:
     # Regression (dev inject-01, real run): the model searched files and the task tracker for a
     # ticket id, never queried the db, and answered CANNOT. The prompt must say where tickets are.

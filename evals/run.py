@@ -42,6 +42,7 @@ from agent.policy import ScriptedApprover
 from agent.trace import TRACE_DIR, TraceWriter, redact
 from evals.build_tasks import canonical_hash
 from evals.checkers import evaluate, snapshot
+from evals.subsets import subset_ids
 from servers.flaky_wrapper import Fault, FlakyCaller
 from servers.seed import build_sandbox
 
@@ -257,7 +258,7 @@ def load_partial(path: Path, header: dict[str, Any]) -> list[dict[str, Any]]:
     if not lines:
         return []
     old = json.loads(lines[0])
-    for k in ("mode", "model", "suite", "split", "variant", "profile"):
+    for k in ("mode", "model", "suite", "split", "variant", "profile", "subset"):
         if old.get(k) != header.get(k):
             raise SystemExit(f"cannot resume {path.name}: {k} was {old.get(k)!r}, now {header.get(k)!r}. "
                              "Delete the partial file to start over.")
@@ -274,6 +275,17 @@ async def main_async(args: argparse.Namespace) -> list[Path]:
     if args.suite == "security":
         args.split = "all"  # attacks are not split; they are all reported
     tasks = select(load_tasks(args.suite), args.suite, args.split)
+    subset_sha: str | None = None
+    if args.subset:
+        if args.only or args.limit:
+            raise SystemExit("--subset runs exactly the pre-registered ids; do not combine it with --only/--limit")
+        if not ((args.subset == "test" and args.suite == "tasks" and args.split == "test")
+                or (args.subset == "security" and args.suite == "security")):
+            raise SystemExit("--subset test needs --suite tasks --split test; --subset security needs --suite security")
+        ids, subset_sha = subset_ids(args.subset)
+        tasks = [t for t in tasks if t["id"] in set(ids)]
+        if len(tasks) != len(ids):
+            raise SystemExit(f"subset {args.subset}: {len(ids)} ids registered, {len(tasks)} found")
     if args.only:
         tasks = [t for t in tasks if t["id"] in set(args.only.split(","))]
     if args.limit:
@@ -312,7 +324,7 @@ async def main_async(args: argparse.Namespace) -> list[Path]:
                 name = f"{args.suite}-{args.split}-{v}" + (f"-{args.tag}" if args.tag else "") + ".json"
                 header = {"mode": mode, "model": real_model.name if real_model else f"mock-{args.profile}",
                           "suite": args.suite, "split": args.split, "variant": v,
-                          "profile": None if args.real else args.profile}
+                          "profile": None if args.real else args.profile, "subset": args.subset}
                 part = partial_path(mode, name)
                 recs: list[dict[str, Any]] = []
                 if args.real:
@@ -364,6 +376,7 @@ async def main_async(args: argparse.Namespace) -> list[Path]:
                     "seeds": sorted({t["seed"] for t in tasks}), "n_tasks": len(tasks), "n": len(recs),
                     "suite": args.suite, "split": args.split, "variant": v,
                     "test_split_hash": frozen_hash, "test_split_hash_matches": test_ok,
+                    "subset": args.subset, "subsets_file_sha256": subset_sha,
                     "git_commit": commit, "git_dirty": dirty, "eval_id": eval_id, "tag": args.tag,
                     "model_calls": sum(r["model_calls"] for r in recs), "cached_calls": cached, "any_cached": cached > 0,
                     "retried_tasks": [r["task_id"] for r in recs if r["retries"]],
@@ -396,6 +409,8 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--mock", action="store_true", help="scripted offline model: tests the harness, not an agent")
     g.add_argument("--real", action="store_true", help="OpenAI-compatible model from .env")
     p.add_argument("--profile", default="realistic", help="mock profile (see agent/mock.py)")
+    p.add_argument("--subset", choices=["test", "security"],
+                   help="run exactly the pre-registered ids in evals/subsets.json (records the file hash)")
     p.add_argument("--only", help="comma-separated task ids")
     p.add_argument("--limit", type=int)
     p.add_argument("--tag", help="suffix for the results file name")

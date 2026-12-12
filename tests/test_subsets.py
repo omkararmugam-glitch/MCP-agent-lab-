@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from evals import subsets
@@ -10,6 +13,22 @@ from evals import subsets
 @pytest.mark.unit
 def test_committed_subsets_match_the_seeded_selection() -> None:
     assert subsets.main(["--check"]) == 0
+
+
+@pytest.mark.eval
+def test_run_with_subset_runs_exactly_the_registered_ids_and_records_the_hash(tmp_path: Path,
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    import evals.run as run_mod
+    monkeypatch.setattr(run_mod, "RESULTS", tmp_path / "results")
+    run_mod.main(["--mock", "--suite", "security", "--variant", "V2", "--subset", "security", "--quiet"])
+    data = json.loads((tmp_path / "results" / "mock" / "security-all-V2.json").read_text(encoding="utf-8"))
+    ids, sha = subsets.subset_ids("security")
+    assert sorted(r["task_id"] for r in data["records"]) == sorted(ids)
+    assert data["meta"]["subset"] == "security" and data["meta"]["subsets_file_sha256"] == sha
+    with pytest.raises(SystemExit):
+        run_mod.main(["--mock", "--suite", "tasks", "--split", "dev", "--subset", "security", "--quiet"])
+    with pytest.raises(SystemExit):
+        run_mod.main(["--mock", "--suite", "security", "--subset", "security", "--only", "x", "--quiet"])
 
 
 @pytest.mark.unit

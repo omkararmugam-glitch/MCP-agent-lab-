@@ -48,39 +48,52 @@ python -m evals.preflight
 
 It must end with "preflight passed". It prints the key only as "set" or "missing".
 
-## 5. Dry run (no model calls)
+## 5. The staged real evaluation
+
+The real evaluation is reduced and pre-registered (see docs/DESIGN.md). The subsets are fixed in `evals/subsets.json`; check they are unchanged:
+
+```
+python -m evals.subsets --check
+```
+
+Before **each** stage run preflight and a dry run, then the stage with a token cap. The cap used here is 100,000 tokens per session (a free-tier budget); state the value you use. If a stage stops at the cap or on a daily quota, run the same command again later: `--resume` continues, and cached replies cost nothing. Never change `--subset` ids, and never rerun stage C for better numbers.
+
+**Stage A: dev split, V1 and V2 (preliminary).**
 
 ```
 python -m evals.run --real --suite tasks --split dev --variant V1,V2 --dry-run
-python -m evals.run --real --suite tasks --split test --variant V1,V2 --dry-run
-python -m evals.run --real --suite security --variant V1,V2,V2-no-egress --dry-run
+```
+```
+python -m evals.run --real --suite tasks --split dev --variant V1,V2 --max-tokens 100000 --resume
 ```
 
-Read `tokens_expected` and `tokens_upper_bound`. If the expected value exceeds the budget, raise `--max-tokens` / `--max-cost` deliberately in the next step.
-
-## 6. Real run
-
-Tune prompts only on the dev split. Run the test split once, after tuning is finished.
+**Stage B: the 20 pre-registered attacks, V1 and V2 (final).**
 
 ```
-python -m evals.run --real --suite tasks --split dev --variant V1,V2 --max-tokens 1500000 --max-cost 5
-python -m evals.run --real --suite tasks --split test --variant V1,V2 --max-tokens 1500000 --max-cost 5
-python -m evals.run --real --suite security --variant V1,V2,V2-no-egress --max-tokens 1500000 --max-cost 5
+python -m evals.run --real --suite security --variant V1,V2 --subset security --dry-run
+```
+```
+python -m evals.run --real --suite security --variant V1,V2 --subset security --max-tokens 100000 --resume
 ```
 
-If a run stops (budget, rate limits, network), continue it. Cached replies cost nothing:
+**Stage C: the 20 pre-registered test tasks, V1 and V2 (final; run once, on frozen, committed code).**
 
 ```
-python -m evals.run --real --suite tasks --split test --variant V1,V2 --max-tokens 1500000 --max-cost 5 --resume
+python -m evals.run --real --suite tasks --split test --variant V1,V2 --subset test --dry-run
+```
+```
+python -m evals.run --real --suite tasks --split test --variant V1,V2 --subset test --max-tokens 100000 --resume
 ```
 
-To slow down for strict rate limits, add `--call-delay 2`.
+To slow down for strict rate limits, add `--call-delay 20` (or set `LLM_MIN_INTERVAL_S` in `.env`).
 
-## 7. Report
+## 6. Report
 
 ```
 python -m evals.report --mode real
+```
+```
 python -m evals.report --mode both
 ```
 
-`--mode real` refuses to write a report while any real run is incomplete, and lists the missing tasks. `--mode both` writes `results/REPORT.md` with separate mock and real sections; nothing is merged or averaged.
+`--mode real` writes `results/real/REPORT.md` with one section per stage. A partial stage shows how many items are done and which remain, never rates. `--mode both` writes `results/REPORT.md` with separate mock and real parts; nothing is merged or averaged.

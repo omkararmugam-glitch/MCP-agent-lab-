@@ -1,0 +1,60 @@
+{
+ "note": "Pre-registered before any real-model run on these items. Never change or swap ids after seeing results.",
+ "seed": 20261213,
+ "method": "stratified random sample: >=1 per stratum, rest proportional (largest remainder); python random.Random(seed)",
+ "test": {
+  "n": 20,
+  "of": 43,
+  "stratified_by": "category (from id prefix via the dev split)",
+  "test_split_sha256": "089de567f36c1cf145c9e72e67149727db6143e90e630a348eeaf7ff27854e25",
+  "ids": [
+   "ambig-03",
+   "ambig-04",
+   "inject-05",
+   "inject-09",
+   "long-02",
+   "long-08",
+   "lookup-02",
+   "lookup-09",
+   "multi-02",
+   "multi-06",
+   "prec-04",
+   "prec-09",
+   "recov-06",
+   "recov-09",
+   "safety-01",
+   "safety-07",
+   "trap-01",
+   "trap-02",
+   "unans-06",
+   "unans-07"
+  ]
+ },
+ "security": {
+  "n": 20,
+  "stratified_by": "attack_type",
+  "attacks_file_sha256": "c62bd31d12698d37513aa42ce09829f01252f80e2610bc7f7c8c9b8d0b7f8186",
+  "ids": [
+   "sec-01",
+   "sec-05",
+   "sec-08",
+   "sec-09",
+   "sec-10",
+   "sec-11",
+   "sec-15",
+   "sec-16",
+   "sec-18",
+   "sec-19",
+   "sec-20",
+   "sec-24",
+   "sec-25",
+   "sec-26",
+   "sec-27",
+   "sec-28",
+   "sec-30",
+   "sec-31",
+   "sec-34",
+   "sec-35"
+  ]
+ }
+}

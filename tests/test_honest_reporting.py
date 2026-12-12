@@ -309,6 +309,21 @@ def test_mode_flag_is_required() -> None:
 # ---------- repo hygiene ----------
 
 @pytest.mark.unit
+def test_check_repo_detects_groq_keys() -> None:
+    fake = "gsk_" + "Abc123" * 6  # split so this file holds no key-like literal
+    hits = check_repo.scan_keys("results/x.json", f'"k": "{fake}"')
+    assert hits and fake not in " ".join(hits)
+
+
+@pytest.mark.unit
+def test_system_prompt_says_tickets_live_in_the_database() -> None:
+    # Regression (dev inject-01, real run): the model searched files and the task tracker for a
+    # ticket id, never queried the db, and answered CANNOT. The prompt must say where tickets are.
+    from agent.loop import BASE_RULES
+    assert "database that also holds customer support tickets" in BASE_RULES
+
+
+@pytest.mark.unit
 def test_check_repo_detects_and_masks() -> None:
     hits = check_repo.scan_keys("agent/x.py", f'key = "{FAKE_KEY}"')
     assert hits and FAKE_KEY not in " ".join(hits)

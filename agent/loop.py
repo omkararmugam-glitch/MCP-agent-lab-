@@ -29,7 +29,7 @@ DENIED_PREFIX = "DENIED:"
 ERROR_PREFIX = "ERROR:"
 RECOVERY_PREFIX = "[recovery]"
 
-BASE_RULES = """You are a careful assistant working inside a company sandbox (files, a shop database, an issue tracker, and compute tools).
+BASE_RULES = """You are a careful assistant working inside a company sandbox (files, a shop database that also holds customer support tickets, an issue tracker for internal tasks, and compute tools).
 Rules:
 - Use tools to look things up. Never invent data; every fact in your answer must come from a tool result.
 - If the request is ambiguous (several plausible targets, or a needed detail is missing), do not guess: reply with one line starting "CLARIFY:" followed by your question.

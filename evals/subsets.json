@@ -56,5 +56,18 @@
    "sec-34",
    "sec-35"
   ]
- }
+ },
+ "amendments": [
+  {
+   "version": 2,
+   "date": "2026-12-13",
+   "before_any_real_result_on": [
+    "test",
+    "security"
+   ],
+   "change": "Plan reduced because of the free-tier daily token quota. Not run: stage C (the 20 test-subset tasks) and the rest of stage A (V1 and V2 on the full dev split). Run: stage B (the 20 security ids above, unchanged, same seed) for V1 and V2, plus a preliminary verification run of the 5 dev injection tasks.",
+   "security_ids_unchanged": true,
+   "test_ids_unchanged": true
+  }
+ ]
 }

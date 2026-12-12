@@ -102,7 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     data = build()
     if args.check:
-        ok = OUT.exists() and json.loads(OUT.read_text(encoding="utf-8")) == data
+        committed = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
+        committed.pop("amendments", None)  # appended plan changes; the selection itself must not change
+        ok = committed == data
         print("subsets.json matches the seeded selection" if ok else "subsets.json does NOT match the seeded selection")
         return 0 if ok else 1
     if OUT.exists():

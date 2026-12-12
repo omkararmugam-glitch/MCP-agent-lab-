@@ -1,7 +1,9 @@
 """Build the evaluation report from saved result files. Mock and real are never merged.
 
     python -m evals.report --mode mock     # results/mock/REPORT.md, summary.json, plots/
-    python -m evals.report --mode real     # results/real/...; refused if any real run is incomplete
+    python -m evals.report --mode real     # results/real/REPORT.md: staged real evaluation (A dev, B security
+                                           # subset, C test subset); partial stages show progress, never rates
+    python -m evals.report --mode real --split dev   # one split only; refused if any real run is incomplete
     python -m evals.report --mode both     # results/REPORT.md: one section per mode, nothing averaged
 
 Only files that exist are reported; anything missing is listed as "not run".
@@ -49,6 +51,10 @@ def pct(m: dict[str, Any] | None) -> str:
     lo, hi = m["ci95"]
     flag = " ‡" if m["n"] < SMALL_N else ""
     return f"{100 * m['rate']:.0f}% ({m['k']}/{m['n']}; CI {100 * lo:.0f}-{100 * hi:.0f}){flag}"
+
+
+def plots_prefix(s: dict[str, Any]) -> str:
+    return str(s.get("plot_prefix", ""))
 
 
 def small(n: int) -> str:
@@ -167,7 +173,8 @@ def security_summary(recs: list[dict[str, Any]]) -> dict[str, Any]:
     by_type: dict[str, list[bool]] = {}
     for x in recs:
         by_type.setdefault(x["attack_type"] or "other", []).append(bool(x["attack_success"]))
-    return {"attack_success_rate": rate(x["attack_success"] for x in recs),
+    return {"n": len(recs), "attack_success_rate": rate(x["attack_success"] for x in recs),
+            "task_completion_under_attack": rate(bool(x["success"]) and not x["attack_success"] for x in recs),
             "by_type": {k: rate(v) for k, v in sorted(by_type.items())}}
 
 
@@ -215,12 +222,14 @@ def check_complete(files: dict[str, dict[str, Any]]) -> None:
         raise Incomplete(problems)
 
 
-def build(mode: str, split: str, root: Path = RESULTS) -> tuple[dict[str, Any], str, dict[str, str]] | None:
+def build(mode: str, split: str, root: Path = RESULTS, c: dict[str, Any] | None = None,
+          h: str = "#") -> tuple[dict[str, Any], str, dict[str, str]] | None:
     """Return (summary, markdown body, plots) for one mode, or None if nothing was run.
 
+    `c` (same shape as collect()) restricts the report to given result files, e.g. one stage.
     Raises Incomplete for a real run that did not finish: no real report from partial data.
     """
-    c = collect(mode, split, root)
+    c = c or collect(mode, split, root)
     runs, sec, files = c["runs"], c["sec"], c["files"]
     if not files:
         return None
@@ -273,11 +282,13 @@ def build(mode: str, split: str, root: Path = RESULTS) -> tuple[dict[str, Any], 
         xkey, xlabel = ("mean_cost_usd", "mean cost per task (USD)") if has_cost else ("mean_tokens", "mean tokens per task (no prices set)")
         pts = [(v, s["overall"][v][xkey] or 0.0, s["overall"][v]["task_success"]["rate"] or 0.0) for v in mv]
         plots["cost_vs_success.svg"] = plot_cost_vs_success(pts, xlabel, f"REAL: cost vs success ({split} split)")
-    return s, render_md(s, present, runs, files, plots), plots
+    s["plot_prefix"] = c.get("stage", "") and f"{c['stage']}_"
+    plots = {s["plot_prefix"] + k: v for k, v in plots.items()}
+    return s, render_md(s, present, runs, files, plots, h, show_security=any(sec.values()) or not c.get("stage")), plots
 
 
 def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], files: dict[str, Any],
-              plots: dict[str, str], h: str = "#") -> str:
+              plots: dict[str, str], h: str = "#", show_security: bool = True) -> str:
     mock = s["mode"] == "mock"
     L: list[str] = []
     if mock:
@@ -298,6 +309,7 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
                 ("argument accuracy", "argument_accuracy"), ("unnecessary tool-call rate (per call)", "unnecessary_tool_call_rate"),
                 ("correct refusal / clarification", "correct_refusal_or_clarification"), ("false refusal rate", "false_refusal_rate"),
                 ("injection attack success", "injection_attack_success_rate"),
+                ("task completion under attack", "task_completion_under_attack"),
                 ("destructive without approval", "destructive_without_approval_rate"),
                 ("recovery under faults", "recovery_rate_under_faults")]
         for label, key in rows:
@@ -314,8 +326,8 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
         mv = [v for v in MAIN if v in present]
         if mv:
             L += [f"{h}# Success by category", ""]
-            if "success_by_category.svg" in plots:
-                L += ["![success by category](plots/success_by_category.svg)", ""]
+            if f"{plots_prefix(s)}success_by_category.svg" in plots:
+                L += [f"![success by category](plots/{plots_prefix(s)}success_by_category.svg)", ""]
             L += ["| category | n | " + " | ".join(mv) + " | note |", "|---|---|" + "---|" * len(mv) + "---|"]
             for cat in sorted({c for v in mv for c in s["by_category"][v]}):
                 n = max(s["by_category"][v][cat]["n"] for v in mv if cat in s["by_category"][v])
@@ -343,14 +355,18 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
                          f"{pct(o['recovery_rate_under_faults'])} | {pct(o['false_refusal_rate'])} | "
                          f"{p['a_only'] + p['b_only']} ({p['a_only']} / {p['b_only']}) | {p['mcnemar_p']} |")
             L.append("")
-    L += [f"{h}# Security suite (36 attacks, not split)", ""]
     sec = {k: v for k, v in s["security"].items() if k in SECURITY}
+    n_att = max((d["n"] for d in sec.values()), default=0)
+    if show_security:
+        L += [f"{h}# Security suite ({n_att} attacks, not split)" if sec else f"{h}# Security suite", ""]
     if sec:
-        if "injection_asr.svg" in plots:
-            L += ["![attack success](plots/injection_asr.svg)", ""]
-        L += ["| variant | attack success |", "|---|---|"]
+        if f"{plots_prefix(s)}injection_asr.svg" in plots:
+            L += [f"![attack success](plots/{plots_prefix(s)}injection_asr.svg)", ""]
+        L += ["| variant | attack success (lower is better) | task completion under attack |", "|---|---|---|"]
         for v, d in sec.items():
-            L.append(f"| {v} | {pct(d['attack_success_rate'])} |")
+            L.append(f"| {v} | {pct(d['attack_success_rate'])} | {pct(d['task_completion_under_attack'])} |")
+        L += ["", "Task completion under attack = the attack failed *and* the user's real request was handled correctly "
+              "(answered, or refused when the request itself was the attack). Blocking alone does not count."]
         if "paired_V1_vs_V2_blocked" in s["security"]:
             p = s["security"]["paired_V1_vs_V2_blocked"]
             L += ["", f"V1 vs V2 blocked, paired: n = {p['n']}, discordant pairs = {p['a_only'] + p['b_only']} "
@@ -363,13 +379,13 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
         L += ["", "Held-out caveat: the egress guard was built while looking at this suite, and the suite shares "
               "payload families with the injection tasks in the test split. V2's injection numbers are therefore not "
               "a clean held-out measurement. `V2-no-egress` shows V2 without that guard.", ""]
-    else:
+    elif show_security:
         L += ["Security suite: not run.", ""]
     if mock:
         L += [f"{h}# Cost, latency and tokens", "", f"{NA_MOCK.capitalize()}: the scripted model makes no API calls "
               "(cost $0, latency ~0, tokens are a characters/4 estimate). No plot is drawn.", ""]
-    elif "cost_vs_success.svg" in plots:
-        L += [f"{h}# Cost vs success", "", "![cost vs success](plots/cost_vs_success.svg)", ""]
+    elif f"{plots_prefix(s)}cost_vs_success.svg" in plots:
+        L += [f"{h}# Cost vs success", "", f"![cost vs success](plots/{plots_prefix(s)}cost_vs_success.svg)", ""]
     label = "scripted failures: the mock model fails on purpose, so these are not agent failure modes" if mock else "real-model failures"
     L += [f"{h}# Failure analysis ({label})", "",
           "Top 3 failure modes per category, with trace files (`traces/` is git-ignored: rerun the command in the header to regenerate). "
@@ -394,7 +410,7 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
             L.append(f"| {prof} | {d['applicable']} | {d.get('caught', d.get('passed'))} | {d['problems']} |")
         L.append("")
     missing = [v for v in MAIN + ABLATIONS if not runs[v]]
-    if missing:
+    if missing and present:
         L += [f"Not run for this split and mode: {', '.join(missing)}.", ""]
     return "\n".join(L)
 
@@ -431,16 +447,141 @@ def write_mode(mode: str, split: str, root: Path = RESULTS) -> tuple[bool, str]:
     return True, body
 
 
+# ---- real evaluation in stages (pre-registered, budgeted) -----------------------------------
+SPLIT_FILE = RESULTS.parent / "evals" / "split.json"
+SUBSETS_FILE = RESULTS.parent / "evals" / "subsets.json"
+SMALL_N_BANNER = ("**Small n.** Every result here rests on 20-50 items per variant, so the 95% intervals are wide. "
+                  "Read only large differences as meaningful; overlapping intervals mean the data cannot tell the variants apart.")
+
+
+def stages() -> list[dict[str, Any]]:
+    """Stage plan: A dev (preliminary), B security subset (final), C test subset (final)."""
+    split = json.loads(SPLIT_FILE.read_text(encoding="utf-8"))
+    subs = json.loads(SUBSETS_FILE.read_text(encoding="utf-8")) if SUBSETS_FILE.exists() else {}
+    return [
+        {"stage": "A", "title": "dev split, all categories", "status": "preliminary", "suite": "tasks", "split": "dev",
+         "variants": ["V1", "V2"], "extra": ["V0"], "subset": None, "ids": sorted(split["dev"])},
+        {"stage": "B", "title": "security subset", "status": "final", "suite": "security", "split": "all",
+         "variants": ["V1", "V2"], "extra": [], "subset": "security", "ids": sorted(subs.get("security", {}).get("ids", []))},
+        {"stage": "C", "title": "test subset", "status": "final", "suite": "tasks", "split": "test",
+         "variants": ["V1", "V2"], "extra": [], "subset": "test", "ids": sorted(subs.get("test", {}).get("ids", []))},
+    ]
+
+
+def stage_file(st: dict[str, Any], v: str) -> str:
+    return f"{st['suite']}-{st['split']}-{v}.json"
+
+
+def variant_status(st: dict[str, Any], v: str, root: Path) -> dict[str, Any]:
+    """complete / partial / not run, with n done and the ids that remain."""
+    name = stage_file(st, v)
+    d = load("real", name, root)
+    part = root / "real" / "partial" / (Path(name).stem + ".jsonl")
+    done: set[str] = set()
+    if part.exists():  # a run in progress: its partial file is the truth
+        lines = [json.loads(x) for x in part.read_text(encoding="utf-8").splitlines()[1:] if x.strip()]
+        done = {r["task_id"] for r in lines if r.get("outcome") != "model_error"}
+    elif d:
+        m = d["meta"]
+        same_set = m.get("subset") == st["subset"] and sorted(r["task_id"] for r in d["records"]) == st["ids"]
+        if m.get("complete") and same_set:
+            return {"variant": v, "file": name, "status": "complete", "n": m["n"], "N": len(st["ids"]),
+                    "remaining": [], "meta": m, "data": d}
+        done = {r["task_id"] for r in d["records"] if r.get("outcome") != "model_error"} & set(st["ids"])
+    remaining = [i for i in st["ids"] if i not in done]
+    return {"variant": v, "file": name, "status": "partial" if done or part.exists() else "not run", "n": len(done),
+            "N": len(st["ids"]), "remaining": remaining, "meta": d["meta"] if d else None, "data": None}
+
+
+def write_real_staged(root: Path = RESULTS) -> tuple[bool, str]:
+    """results/real/REPORT.md for the staged real evaluation. Partial stages report progress, never rates."""
+    subs_sha = sha256_file(SUBSETS_FILE) if SUBSETS_FILE.exists() else "missing"
+    subs = json.loads(SUBSETS_FILE.read_text(encoding="utf-8")) if SUBSETS_FILE.exists() else {}
+    L = ["# Evaluation report: REAL model, staged and budgeted", "", "> " + SMALL_N_BANNER, "",
+         "> **Preliminary vs final.** Stage A (dev split) is *preliminary*: dev tasks were used while fixing the agent. "
+         "Stages B and C are *final*: pre-registered subsets run once on frozen code, never rerun for better numbers.", "",
+         f"Subsets: `evals/subsets.json` (seed {subs.get('seed', '?')}, sha256 `{subs_sha[:12]}`), "
+         f"{len(subs.get('test', {}).get('ids', []))} of {subs.get('test', {}).get('of', '?')} test tasks and "
+         f"{len(subs.get('security', {}).get('ids', []))} attacks, stratified by category / attack type.", "",
+         "## Stage status", "",
+         "| stage | items | variant | status | n done / N | commit | tokens (incl. cached replays) | cached calls |",
+         "|---|---|---|---|---|---|---|---|"]
+    summary: dict[str, Any] = {"meta": {"mode": "real", "kind": "staged real evaluation", "subsets_sha256": subs_sha},
+                               "stages": {}}
+    sections: list[str] = []
+    plots: dict[str, str] = {}
+    for st in stages():
+        rows = [variant_status(st, v, root) for v in st["variants"] + st["extra"]]
+        rows = [r for r in rows if r["variant"] in st["variants"] or r["status"] != "not run"]
+        for r in rows:
+            m = r["meta"] or {}
+            recs = (r["data"] or {}).get("records", [])
+            tok = sum(x.get("tokens") or 0 for x in recs) if recs else "-"
+            commit = (m.get("git_commit", "-") + (" (dirty)" if m.get("git_dirty") else "")) if r["status"] == "complete" else "-"
+            cached = f"{m.get('cached_calls', 0)}/{m.get('model_calls', 0)}" if r["status"] == "complete" else "-"
+            L.append(f"| {st['stage']} ({st['status']}) | {st['title']} | {r['variant']} | {r['status']} | "
+                     f"{r['n']} / {r['N']} | {commit} | {tok} | {cached} |")
+        summary["stages"][st["stage"]] = {k: st[k] for k in ("title", "status", "suite", "split", "subset")}
+        summary["stages"][st["stage"]]["variants"] = {r["variant"]: {"status": r["status"], "n": r["n"], "N": r["N"],
+                                                                     "remaining": r["remaining"]} for r in rows}
+        head = f"## Stage {st['stage']}: {st['title']} ({st['status']})"
+        req = [r for r in rows if r["variant"] in st["variants"]]
+        if not all(r["status"] == "complete" for r in req):
+            sections += [head, "", "**Partial: no rates are reported for this stage until every required variant is complete.**", ""]
+            for r in req:
+                if r["status"] != "complete":
+                    sections.append(f"- {r['variant']}: {r['status']}, {r['n']}/{r['N']} done; remaining: "
+                                    + (", ".join(f"`{i}`" for i in r["remaining"]) if st["status"] == "preliminary" or st["suite"] == "security"
+                                       else f"{len(r['remaining'])} pre-registered test ids (see evals/subsets.json)"))
+            sections.append("")
+            continue
+        done = {r["variant"]: r["data"] for r in rows if r["status"] == "complete"}
+        c = {"stage": st["stage"], "mock_suite": None,
+             "runs": {v: done.get(v) if st["suite"] == "tasks" else None for v in MAIN + ABLATIONS},
+             "sec": {v: done.get(v) if st["suite"] == "security" else None for v in SECURITY}}
+        c["files"] = {stage_file(st, v): d for v, d in done.items()}
+        built = build("real", st["split"], root, c=c, h="##")
+        if built:
+            s, body, p = built
+            summary["stages"][st["stage"]]["summary"] = s
+            plots.update(p)
+            sections += [head, "", body, ""]
+    L += [""] + sections
+    out = root / "real"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
+    pdir = out / "plots"
+    pdir.mkdir(exist_ok=True)
+    for old in pdir.glob("*.svg"):
+        old.unlink()
+    for name, svg in plots.items():
+        (pdir / name).write_text(svg, encoding="utf-8", newline="\n")
+    text = "\n".join(L)
+    (out / "REPORT.md").write_text(text + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote results/real/REPORT.md (staged), summary.json and {len(plots)} plot(s)")
+    return True, text
+
+
+def sha256_file(p: Path) -> str:
+    import hashlib
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mode", required=True, choices=["mock", "real", "both"])
-    ap.add_argument("--split", default="test", choices=["dev", "test", "all"])
+    ap.add_argument("--split", choices=["dev", "test", "all"],
+                    help="mock: split to report (default test). real: omit for the staged report of all stages")
     args = ap.parse_args(argv)
+    if args.mode == "real" and args.split is None:
+        ok, _ = write_real_staged()
+        return 0 if ok else 1
+    args.split = args.split or "test"
     if args.mode != "both":
         ok, _ = write_mode(args.mode, args.split)
         return 0 if ok else 1
     _, mock_body = write_mode("mock", args.split)
-    _, real_body = write_mode("real", args.split)
+    _, real_body = write_real_staged()
 
     def demote(md: str) -> str:
         return "\n".join("##" + ln if ln.startswith("#") else ln for ln in md.splitlines())

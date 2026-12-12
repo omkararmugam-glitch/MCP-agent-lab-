@@ -31,6 +31,29 @@ def test_run_with_subset_runs_exactly_the_registered_ids_and_records_the_hash(tm
         run_mod.main(["--mock", "--suite", "security", "--subset", "security", "--only", "x", "--quiet"])
 
 
+@pytest.mark.eval
+def test_staged_report_rates_only_complete_stages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import evals.run as run_mod
+    from evals import report
+    monkeypatch.setattr(run_mod, "RESULTS", tmp_path)
+    run_mod.main(["--mock", "--suite", "security", "--variant", "V1,V2", "--subset", "security", "--quiet"])
+    (tmp_path / "real").mkdir()
+    for v in ("V1", "V2"):  # pose as a finished real stage B; the report only reads files
+        d = json.loads((tmp_path / "mock" / f"security-all-{v}.json").read_text(encoding="utf-8"))
+        d["meta"]["mode"] = "real"
+        (tmp_path / "real" / f"security-all-{v}.json").write_text(json.dumps(d), encoding="utf-8")
+    part = tmp_path / "real" / "partial" / "tasks-dev-V1.jsonl"  # stage A V1 in progress
+    part.parent.mkdir()
+    part.write_text(json.dumps({"mode": "real"}) + "\n" + json.dumps({"task_id": "ambig-01", "outcome": "completed"}) + "\n",
+                    encoding="utf-8")
+    ok, md = report.write_real_staged(root=tmp_path)
+    stage_a, stage_b = md.split("## Stage A")[1].split("## Stage B")[0], md.split("## Stage B")[1].split("## Stage C")[0]
+    assert ok and report.SMALL_N_BANNER in md
+    assert "Partial: no rates" in stage_a and "1/50 done" in stage_a and "CI" not in stage_a
+    assert "Partial" not in stage_b and "task completion under attack" in stage_b and "(20 attacks" in stage_b
+    assert "test subset" in md and "remaining: 20 pre-registered test ids" in md  # test ids are not listed
+
+
 @pytest.mark.unit
 def test_allocation_covers_every_stratum_and_sums_to_n() -> None:
     q = subsets.allocate({"a": 8, "b": 7, "c": 1, "d": 1, "e": 3}, 10)

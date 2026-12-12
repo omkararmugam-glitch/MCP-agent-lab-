@@ -318,7 +318,12 @@ async def main_async(args: argparse.Namespace) -> list[Path]:
                 if args.real:
                     if args.resume and part.exists():
                         recs = load_partial(part, header)
-                        print(f"resuming {name}: {len(recs)} task(s) already done", flush=True)
+                        # a model_error (quota, provider fault) produced no result: run it again; its trace stays on disk
+                        rerun = [r["task_id"] for r in recs if r["outcome"] == "model_error"]
+                        recs = [r for r in recs if r["outcome"] != "model_error"]
+                        part.write_text("".join(json.dumps(x) + "\n" for x in [header, *recs]), encoding="utf-8", newline="\n")
+                        print(f"resuming {name}: {len(recs)} task(s) already done"
+                              + (f"; rerunning after model error: {', '.join(rerun)}" if rerun else ""), flush=True)
                     else:
                         part.parent.mkdir(parents=True, exist_ok=True)
                         part.write_text(json.dumps(header) + "\n", encoding="utf-8", newline="\n")

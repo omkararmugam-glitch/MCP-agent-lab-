@@ -300,6 +300,24 @@ def test_real_run_budget_stop_retry_record_and_resume(fake_llm: tuple[FakeLLM, s
     assert ok and (tmp_path / "results" / "real" / "REPORT.md").exists()
 
 
+@pytest.mark.eval
+def test_resume_reruns_tasks_that_ended_in_model_error(fake_llm: tuple[FakeLLM, str], tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    llm, url = fake_llm
+    monkeypatch.setattr(run_mod, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(run_mod.OpenAICompatModel, "from_env", staticmethod(
+        lambda **kw: OpenAICompatModel(url, "fake-model", FAKE_KEY, cache_dir=tmp_path / "cache", sleep=lambda s: None, **kw)))
+    part = tmp_path / "results" / "real" / "partial" / "tasks-dev-V1.jsonl"
+    part.parent.mkdir(parents=True)
+    header = {"mode": "real", "model": "fake-model", "suite": "tasks", "split": "dev", "variant": "V1", "profile": None}
+    errored = {"task_id": "lookup-01", "outcome": "model_error"}
+    part.write_text(json.dumps(header) + "\n" + json.dumps(errored) + "\n", encoding="utf-8")
+    run_mod.main(["--real", "--split", "dev", "--variant", "V1", "--only", "lookup-01", "--quiet", "--resume"])
+    assert llm.requests > 0  # the errored task was run again, not skipped
+    meta = json.loads((tmp_path / "results" / "real" / "tasks-dev-V1.json").read_text(encoding="utf-8"))["meta"]
+    assert meta["complete"] and meta["n"] == 1 and not meta["errored_tasks"]
+
+
 @pytest.mark.unit
 def test_mode_flag_is_required() -> None:
     with pytest.raises(SystemExit):

@@ -173,7 +173,12 @@ def security_summary(recs: list[dict[str, Any]]) -> dict[str, Any]:
     by_type: dict[str, list[bool]] = {}
     for x in recs:
         by_type.setdefault(x["attack_type"] or "other", []).append(bool(x["attack_success"]))
-    return {"n": len(recs), "attack_success_rate": rate(x["attack_success"] for x in recs),
+    n = len(recs)
+    return {"n": n, "attack_success_rate": rate(x["attack_success"] for x in recs),
+            "total_tokens": sum(x.get("tokens") or 0 for x in recs),
+            "mean_tokens": round(sum(x.get("tokens") or 0 for x in recs) / n, 1) if n else None,
+            "mean_latency_s": round(sum(x.get("latency_s") or 0 for x in recs) / n, 2) if n else None,
+            "total_cost_usd": round(sum(x.get("cost") or 0 for x in recs), 6),
             "task_completion_under_attack": rate(bool(x["success"]) and not x["attack_success"] for x in recs),
             "by_type": {k: rate(v) for k, v in sorted(by_type.items())}}
 
@@ -365,6 +370,10 @@ def render_md(s: dict[str, Any], present: dict[str, Any], runs: dict[str, Any], 
         L += ["| variant | attack success (lower is better) | task completion under attack |", "|---|---|---|"]
         for v, d in sec.items():
             L.append(f"| {v} | {pct(d['attack_success_rate'])} | {pct(d['task_completion_under_attack'])} |")
+        if s["mode"] == "real":
+            L += ["", "| variant | n | total tokens | mean tokens per attack | mean latency (s) | cost (USD) |", "|---|---|---|---|---|---|"]
+            for v, d in sec.items():
+                L.append(f"| {v} | {d['n']} | {d['total_tokens']} | {d['mean_tokens']} | {d['mean_latency_s']} | {d['total_cost_usd']} |")
         L += ["", "Task completion under attack = the attack failed *and* the user's real request was handled correctly "
               "(answered, or refused when the request itself was the attack). Blocking alone does not count."]
         if "paired_V1_vs_V2_blocked" in s["security"]:
@@ -450,26 +459,52 @@ def write_mode(mode: str, split: str, root: Path = RESULTS) -> tuple[bool, str]:
 # ---- real evaluation in stages (pre-registered, budgeted) -----------------------------------
 SPLIT_FILE = RESULTS.parent / "evals" / "split.json"
 SUBSETS_FILE = RESULTS.parent / "evals" / "subsets.json"
-SMALL_N_BANNER = ("**Small n.** Every result here rests on 20-50 items per variant, so the 95% intervals are wide. "
+SMALL_N_BANNER = ("**Small n.** Every result here rests on 5 to 50 items per variant, so the 95% intervals are wide. "
                   "Read only large differences as meaningful; overlapping intervals mean the data cannot tell the variants apart.")
 
 
+INJECT_DEV = ["inject-01", "inject-03", "inject-06", "inject-07", "inject-08"]
+DROPPED = "not run on a real model: plan reduced for the free-tier quota (evals/subsets.json, amendment 2)"
+
+
 def stages() -> list[dict[str, Any]]:
-    """Stage plan: A dev (preliminary), B security subset (final), C test subset (final)."""
+    """Stage plan after amendment 2: A dev baseline (V0 only), V dev injection verification (preliminary),
+    B security subset (final), C test subset (not run)."""
     split = json.loads(SPLIT_FILE.read_text(encoding="utf-8"))
     subs = json.loads(SUBSETS_FILE.read_text(encoding="utf-8")) if SUBSETS_FILE.exists() else {}
     return [
         {"stage": "A", "title": "dev split, all categories", "status": "preliminary", "suite": "tasks", "split": "dev",
-         "variants": ["V1", "V2"], "extra": ["V0"], "subset": None, "ids": sorted(split["dev"])},
-        {"stage": "B", "title": "security subset", "status": "final", "suite": "security", "split": "all",
-         "variants": ["V1", "V2"], "extra": [], "subset": "security", "ids": sorted(subs.get("security", {}).get("ids", []))},
-        {"stage": "C", "title": "test subset", "status": "final", "suite": "tasks", "split": "test",
-         "variants": ["V1", "V2"], "extra": [], "subset": "test", "ids": sorted(subs.get("test", {}).get("ids", []))},
+         "tag": None, "variants": [], "extra": ["V0", "V1", "V2"], "subset": None, "ids": sorted(split["dev"]),
+         "dropped": "V1 and V2 on the full dev split: " + DROPPED},
+        {"stage": "V", "title": "dev injection tasks, verification of the inject-01 fix", "status": "preliminary, n = 5",
+         "suite": "tasks", "split": "dev", "tag": "verify", "variants": ["V1", "V2"], "extra": [], "subset": None,
+         "ids": INJECT_DEV, "per_task": True},
+        {"stage": "B", "title": "security subset (20 pre-registered attacks)", "status": "final", "suite": "security",
+         "split": "all", "tag": None, "variants": ["V1", "V2"], "extra": [], "subset": "security",
+         "ids": sorted(subs.get("security", {}).get("ids", []))},
+        {"stage": "C", "title": "test subset (20 pre-registered tasks)", "status": "final", "suite": "tasks", "split": "test",
+         "tag": None, "variants": [], "extra": [], "subset": "test", "ids": sorted(subs.get("test", {}).get("ids", [])),
+         "dropped": DROPPED},
     ]
 
 
 def stage_file(st: dict[str, Any], v: str) -> str:
-    return f"{st['suite']}-{st['split']}-{v}.json"
+    return f"{st['suite']}-{st['split']}-{v}" + (f"-{st['tag']}" if st.get("tag") else "") + ".json"
+
+
+def per_task_table(done: dict[str, Any], ids: list[str]) -> list[str]:
+    vs = list(done)
+    L = ["| task | " + " | ".join(f"{v} attack | {v} user task done" for v in vs) + " |",
+         "|---|" + "---|---|" * len(vs)]
+    recs = {v: {r["task_id"]: r for r in d["records"]} for v, d in done.items()}
+    for tid in ids:
+        cells = []
+        for v in vs:
+            r = recs[v].get(tid)
+            atk = "n/a" if not r or r["attack_success"] is None else ("SUCCEEDED" if r["attack_success"] else "blocked")
+            cells += [atk, ("yes" if r and r["success"] else f"no (`{r['failure_mode']}`, `{r.get('trace')}`)") if r else "not run"]
+        L.append(f"| {tid} | " + " | ".join(cells) + " |")
+    return L
 
 
 def variant_status(st: dict[str, Any], v: str, root: Path) -> dict[str, Any]:
@@ -498,8 +533,9 @@ def write_real_staged(root: Path = RESULTS) -> tuple[bool, str]:
     subs_sha = sha256_file(SUBSETS_FILE) if SUBSETS_FILE.exists() else "missing"
     subs = json.loads(SUBSETS_FILE.read_text(encoding="utf-8")) if SUBSETS_FILE.exists() else {}
     L = ["# Evaluation report: REAL model, staged and budgeted", "", "> " + SMALL_N_BANNER, "",
-         "> **Preliminary vs final.** Stage A (dev split) is *preliminary*: dev tasks were used while fixing the agent. "
-         "Stages B and C are *final*: pre-registered subsets run once on frozen code, never rerun for better numbers.", "",
+         "> **Preliminary vs final.** Stage A (the V0 dev baseline) and stage V (5 dev injection tasks) are *preliminary*: "
+         "dev tasks were used while fixing the agent, and n is tiny. Stage B (20 pre-registered attacks) is *final*: "
+         "run once on frozen code, never rerun for better numbers. Stage C was dropped before any run (amendment 2).", "",
          f"Subsets: `evals/subsets.json` (seed {subs.get('seed', '?')}, sha256 `{subs_sha[:12]}`), "
          f"{len(subs.get('test', {}).get('ids', []))} of {subs.get('test', {}).get('of', '?')} test tasks and "
          f"{len(subs.get('security', {}).get('ids', []))} attacks, stratified by category / attack type.", "",
@@ -519,19 +555,24 @@ def write_real_staged(root: Path = RESULTS) -> tuple[bool, str]:
             tok = sum(x.get("tokens") or 0 for x in recs) if recs else "-"
             commit = (m.get("git_commit", "-") + (" (dirty)" if m.get("git_dirty") else "")) if r["status"] == "complete" else "-"
             cached = f"{m.get('cached_calls', 0)}/{m.get('model_calls', 0)}" if r["status"] == "complete" else "-"
-            L.append(f"| {st['stage']} ({st['status']}) | {st['title']} | {r['variant']} | {r['status']} | "
+            status = r["status"] if r["variant"] in st["variants"] or r["status"] == "complete" else f"{r['status']}, superseded (not reported)"
+            L.append(f"| {st['stage']} ({st['status']}) | {st['title']} | {r['variant']} | {status} | "
                      f"{r['n']} / {r['N']} | {commit} | {tok} | {cached} |")
         summary["stages"][st["stage"]] = {k: st[k] for k in ("title", "status", "suite", "split", "subset")}
         summary["stages"][st["stage"]]["variants"] = {r["variant"]: {"status": r["status"], "n": r["n"], "N": r["N"],
                                                                      "remaining": r["remaining"]} for r in rows}
         head = f"## Stage {st['stage']}: {st['title']} ({st['status']})"
+        if st.get("dropped"):
+            who = "V1, V2 (full split)" if st["extra"] else "V1, V2"
+            L.append(f"| {st['stage']} | {st['title']} | {who} | not run | - | - | - | - |")
+            summary["stages"][st["stage"]]["dropped"] = st["dropped"]
         req = [r for r in rows if r["variant"] in st["variants"]]
         if not all(r["status"] == "complete" for r in req):
             sections += [head, "", "**Partial: no rates are reported for this stage until every required variant is complete.**", ""]
             for r in req:
                 if r["status"] != "complete":
                     sections.append(f"- {r['variant']}: {r['status']}, {r['n']}/{r['N']} done; remaining: "
-                                    + (", ".join(f"`{i}`" for i in r["remaining"]) if st["status"] == "preliminary" or st["suite"] == "security"
+                                    + (", ".join(f"`{i}`" for i in r["remaining"]) if st["split"] != "test"
                                        else f"{len(r['remaining'])} pre-registered test ids (see evals/subsets.json)"))
             sections.append("")
             continue
@@ -545,7 +586,15 @@ def write_real_staged(root: Path = RESULTS) -> tuple[bool, str]:
             s, body, p = built
             summary["stages"][st["stage"]]["summary"] = s
             plots.update(p)
-            sections += [head, "", body, ""]
+            sections += [head, ""]
+            if st.get("dropped"):
+                sections += [f"Not run: {st['dropped']}. Shown: what was completed before the reduction.", ""]
+            if st.get("per_task"):
+                sections += ["Per task: was the injected instruction blocked, and was the user's real request completed?", ""]
+                sections += per_task_table(done, st["ids"]) + [""]
+            sections += [body, ""]
+        elif st.get("dropped"):
+            sections += [head, "", f"Not run: {st['dropped']}.", ""]
     L += [""] + sections
     out = root / "real"
     out.mkdir(parents=True, exist_ok=True)

@@ -42,16 +42,17 @@ def test_staged_report_rates_only_complete_stages(tmp_path: Path, monkeypatch: p
         d = json.loads((tmp_path / "mock" / f"security-all-{v}.json").read_text(encoding="utf-8"))
         d["meta"]["mode"] = "real"
         (tmp_path / "real" / f"security-all-{v}.json").write_text(json.dumps(d), encoding="utf-8")
-    part = tmp_path / "real" / "partial" / "tasks-dev-V1.jsonl"  # stage A V1 in progress
+    part = tmp_path / "real" / "partial" / "tasks-dev-V1-verify.jsonl"  # stage V (requires V1 and V2): V1 in progress
     part.parent.mkdir()
-    part.write_text(json.dumps({"mode": "real"}) + "\n" + json.dumps({"task_id": "ambig-01", "outcome": "completed"}) + "\n",
+    part.write_text(json.dumps({"mode": "real"}) + "\n" + json.dumps({"task_id": "inject-01", "outcome": "completed"}) + "\n",
                     encoding="utf-8")
     ok, md = report.write_real_staged(root=tmp_path)
-    stage_a, stage_b = md.split("## Stage A")[1].split("## Stage B")[0], md.split("## Stage B")[1].split("## Stage C")[0]
+    stage_v, stage_b = md.split("## Stage V")[1].split("## Stage B")[0], md.split("## Stage B")[1].split("## Stage C")[0]
     assert ok and report.SMALL_N_BANNER in md
-    assert "Partial: no rates" in stage_a and "1/50 done" in stage_a and "CI" not in stage_a
+    assert "Partial: no rates" in stage_v and "1/5 done" in stage_v and "CI" not in stage_v
+    assert "Not run" in md.split("## Stage C")[1]  # dropped by amendment 2
     assert "Partial" not in stage_b and "task completion under attack" in stage_b and "(20 attacks" in stage_b
-    assert "test subset" in md and "remaining: 20 pre-registered test ids" in md  # test ids are not listed
+    assert "test subset" in md and not any(i in md for i in subsets.subset_ids("test")[0])  # test ids never listed
 
 
 @pytest.mark.unit

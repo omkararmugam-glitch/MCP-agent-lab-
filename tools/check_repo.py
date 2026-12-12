@@ -34,6 +34,7 @@ KEY_PATTERNS = {
     "aws access key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     "google api key": re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
     "anthropic key": re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{20,}"),
+    "groq key": re.compile(r"\bgsk_[A-Za-z0-9]{20,}"),
     "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     "key assignment": re.compile(r"(?i)\b(?:api[_-]?key|secret|token|password)[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9._\-]{20,})"),
 }

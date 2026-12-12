@@ -97,4 +97,10 @@ python -m evals.report --mode mock
 ```
 wrote results/mock/REPORT.md, summary.json and 2 plot(s)
 ```
-`results/mock/REPORT.md` opens with the line "MOCK MODEL - scripted behaviour. These numbers test the evaluation harness, not agent quality." The real-model report, built only from saved real runs, is `results/real/REPORT.md`. It shows each stage's status, and rates only for completed stages.
+`results/mock/REPORT.md` opens with the line "MOCK MODEL - scripted behaviour. These numbers test the evaluation harness, not agent quality." The real-model report, built only from saved real runs, is `results/real/REPORT.md`. It shows each stage's status, and rates only for completed stages. At the time of writing only the V0 baseline is complete; stage V (5 dev injection tasks) and stage B (20 attacks) were stopped by the daily token limit. To resume them on a later day (each run skips finished items; run the preflight and a dry run first):
+
+```
+python -m evals.run --real --suite tasks --split dev --variant V1,V2 --only inject-01,inject-03,inject-06,inject-07,inject-08 --tag verify --max-tokens 75000 --resume
+python -m evals.run --real --suite security --variant V1,V2 --subset security --max-tokens 100000 --resume
+python -m evals.report --mode real
+```

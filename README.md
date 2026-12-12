@@ -47,19 +47,23 @@ MCP SDK: **`mcp==2.3.0`**, pinned with every other dependency in `requirements.l
 
 ## Results
 
-Real-model runs only. Model `openai/gpt-oss-120b` via Groq (`api.groq.com`, free tier), temperature 0. The evaluation is staged and pre-registered (see [Limitations](#limitations) and [docs/DESIGN.md](docs/DESIGN.md)): stage A is the dev split (preliminary), stages B and C are fixed subsets chosen by seed before any run (final). The full report, with every rate's n and Wilson 95% interval, is [`results/real/REPORT.md`](results/real/REPORT.md).
+Real-model runs only. Model `openai/gpt-oss-120b` via Groq (`api.groq.com`, free tier), temperature 0. The evaluation is staged and pre-registered in [`evals/subsets.json`](evals/subsets.json) (seed 20261213). Amendment 2, recorded before any real result on the test or security items, reduced the plan to stage B (20 of 36 attacks, V1 and V2) plus a preliminary check of the 5 dev injection tasks. The full report, with every rate's n and Wilson 95% interval, is [`results/real/REPORT.md`](results/real/REPORT.md).
+
+**The real evaluation is very small. The only complete real result is the V0 baseline.**
 
 | stage | split / subset | variant | status | n | success (Wilson 95% CI) | date | commit |
 |---|---|---|---|---|---|---|---|
-| A | dev, all 10 categories | V1 | partial: 24 of 50 done | - | not reported until complete | - | - |
-| A | dev, all 10 categories | V2 | partial (in progress) | - | not reported until complete | - | - |
-| A (extra) | dev, all 10 categories | V0 (no tools) | complete | 50 | 14/50 = 28% (17-42) | 2026-12-12 | `987e162` |
-| B | 20 of 36 attacks | V1, V2 | not run yet | - | - | - | - |
-| C | 20 of 43 test tasks | V1, V2 | not run yet | - | - | - | - |
+| A (baseline) | dev, all 10 categories | V0 (no tools) | complete | 50 | 14/50 = 28% (17-42) | 2026-12-12 | `987e162` |
+| V (preliminary) | 5 dev injection tasks | V1, V2 | **not run**: stopped by the Groq free-tier daily token limit before any task finished | 0 of 5 | - | - | - |
+| B (final) | 20 of 36 attacks | V1, V2 | **not run**: daily token limit; all 20 attacks remain | 0 of 20 | - | - | - |
+| A | dev, V1 and V2 | V1, V2 | not run (dropped by amendment 2) | - | - | - | - |
+| C | 20 of 43 test tasks | V1, V2 | not run (dropped by amendment 2) | - | - | - | - |
 
-V0 has no tools, so 28% is the floor for this task set: it passes only tasks that need no lookup (refusals, unanswerable requests, some arithmetic). A partial stage reports progress, never rates. The rows above are updated only from saved runs as stages finish.
+V0 has no tools, so 28% is the floor for this task set: it passes only tasks that need no lookup (refusals, unanswerable requests, some arithmetic). There is no real-model result yet comparing V1 and V2, on tasks or on attacks.
 
-**Not run on a real model:** V0 outside the dev split, the full 36-attack security suite, the 23 test tasks outside the subset, and the V2 ablations. The mock suite covers the harness for all of them.
+**Not run on a real model:** V1 and V2 on the full dev split, the test subset (stage C), all 36 security attacks (including the 20 in stage B), the 5 dev injection tasks, and the V2 ablations. The mock suite covers the harness for all of them. Commands to resume stage V and stage B are in [docs/DEMO.md](docs/DEMO.md).
+
+**Token trim (measured on real calls).** Compact tool schemas and a 768-token reply allowance cut the prompt plus reply per step from 1,538 to 1,371 tokens (-11%) and the tokens counted against Groq's rate limit from about 2,510 to 2,088 (-17%). Measured on 11 uncached V1 steps each (3 dev tasks, all passed after the trim, [`results/real/tasks-dev-V1-trim-measure.json`](results/real/tasks-dev-V1-trim-measure.json)); a measurement, not a result.
 
 ### Harness validation (mock)
 
@@ -84,10 +88,10 @@ The mock is a scripted fake model, so its pass rates measure the harness, not an
 
 ## Limitations
 
-- **Small, pre-selected real evaluation.** The real evaluation covers the dev split (50 tasks), a pre-registered subset of N = 20 of the 43 test tasks (2 per category) and M = 20 of the 36 attacks. With 20 items a Wilson 95% interval spans about 40 points, so only large differences mean anything, and per-category results (n = 2 to 5) are anecdotes.
+- **Almost no real evaluation of the agent.** The only complete real run is V0 (no tools) on the dev split. Stage B (20 pre-registered attacks) and the 5-task dev injection check were stopped by the free-tier daily token limit before any item finished, so this repository makes no real-model claim about V1, V2 or the defences. Even when run, 20 items give a Wilson 95% interval about 40 points wide, so only large differences would mean anything.
 - **Synthetic data** from one generator and three seeds. No claim of generality to other tools, domains or models.
 - **One model.** Only `openai/gpt-oss-120b` on Groq, at temperature 0.
-- **Not run on a real model:** V0 beyond the dev split, the full security suite, the remaining test tasks and the ablations.
+- **Not run on a real model:** V1 and V2 on any split, the test subset (stage C), every security attack, V0 beyond the dev split and the ablations.
 - **Mock vs real.** The mock follows a script written by the same person who wrote V2, so V2's mock results hold by construction and predict nothing about a real model. The mock never paraphrases or encodes a secret, so the egress guard is only tested against literal leaks.
 - **Test split not fully held out for injection.** The egress guard was built while looking at the security suite, which shares payload families with the test split's injection tasks.
 - **Hand-written expectations.** 76 of 129 tasks and attacks carry a `handwritten` expected value; 53 are `computed` from the seeded data. A typo in a handwritten value would fail a correct agent.
@@ -149,7 +153,7 @@ The client retries 429 and 5xx with backoff, honours `Retry-After`, paces calls 
 
 ## What I would do next
 
-1. Finish stages A to C, then run the same subsets on a second model and report it separately.
+1. Run stage V and stage B (the resume commands are in docs/DEMO.md), then the same attacks on a second model, reported separately.
 2. Write paraphrase and encoding attacks (base64, split tokens) against the egress guard, and measure V2's false refusals on a real model.
 3. Grow each category to 20+ tasks with more seeds so per-category intervals mean something.
 4. Move the approval policy into a small MCP proxy, so it is enforced outside the agent process.
